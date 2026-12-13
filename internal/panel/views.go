@@ -22,9 +22,11 @@ type view struct {
 }
 
 // views maps a view name to its route. Every route is a GET in the Gameplane
-// API that changes nothing and returns no secret. Routes that start a pod
-// (server files), stream (the events feed, websockets), download archives or
-// return credentials are deliberately absent.
+// API that changes no panel or cluster state and returns no secret (the API
+// may still audit the read, and status and player reads may query the game
+// over RCON). Routes that write on read (server files can start a pod; the
+// modpack read adopts legacy servers), stream (the events feed, websockets),
+// download archives or return credentials are deliberately absent.
 var views = map[string]view{
 	"whoami":     {path: "/users/me"},
 	"clusters":   {path: "/clusters"},
@@ -40,8 +42,7 @@ var views = map[string]view{
 	"players_whitelist":   {path: "/servers/{name}/players/whitelist", query: []string{"namespace"}},
 	"mods":                {path: "/servers/{name}/mods", query: []string{"namespace"}},
 	"mod_versions":        {path: "/servers/{name}/mods/updates", query: []string{"namespace"}},
-	"modpack":             {path: "/servers/{name}/modpack", query: []string{"namespace"}},
-	"game_log_history":    {path: "/servers/{name}/logs/history", query: []string{"namespace", "from", "tail"}},
+	"game_log_history":    {path: "/servers/{name}/logs/history", query: []string{"namespace", "before"}},
 	"pod_log_history":     {path: "/servers/{name}/logs/pod/history", query: []string{"namespace", "before"}},
 	"captures":            {path: "/servers/{name}:captures", query: []string{"namespace"}},
 
@@ -51,8 +52,8 @@ var views = map[string]view{
 	"fleet_inventory":  {path: "/fleet/inventory", query: []string{"namespace", "limit"}},
 	"fleet_placements": {path: "/fleet/placements", query: []string{"namespace", "limit"}},
 
-	"backup_destinations": {path: "/backup-destinations"},
-	"backup_destination":  {path: "/backup-destinations/{name}"},
+	"backup_destinations": {path: "/backup-destinations", query: []string{"namespace"}},
+	"backup_destination":  {path: "/backup-destinations/{name}", query: []string{"namespace"}},
 	"dns_zones":           {path: "/dns/zones"},
 	"dns_zone":            {path: "/dns/zones/{name}"},
 	"dns_records":         {path: "/dns/zones/{name}/records"},

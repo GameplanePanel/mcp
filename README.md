@@ -179,9 +179,14 @@ rules as the get tools.
 These read Gameplane API routes that have no Kubernetes equivalent. Each is
 one `GET` as the token's user, so the panel's own permission checks decide
 what comes back (a tool marked *admin* returns "permission denied" for a user
-without that permission). Every one takes an optional `cluster`; server tools
-also take the server `name` and an optional `namespace` (empty: the panel's
-default games namespace). JSON responses are returned indented.
+without that permission). The tools that read one cluster take an optional
+`cluster` (empty: the local cluster); `whoami`, `list_clusters`, the audit,
+role and user tools and `get_installation` are panel-wide and take none.
+Server tools also take the server `name` and an optional `namespace` (empty:
+the panel's default games namespace). JSON responses are returned indented.
+None of these reads changes panel or cluster state; the panel audits
+`list_captures` reads, and status and player reads may make the agent query
+the game over RCON.
 
 | Tool | Reads (API route) |
 |---|---|
@@ -195,21 +200,21 @@ default games namespace). JSON responses are returned indented.
 | `list_players` | `list`: `online` (default), `banned`, `operators` or `whitelist` (`/servers/{name}/players[/…]`) |
 | `list_mods` | Installed mods or plugins (`/servers/{name}/mods`) |
 | `check_mod_versions` | Newer versions offered by the mods' registries; installs nothing (`/servers/{name}/mods/updates`) |
-| `get_modpack` | The installed modpack (`/servers/{name}/modpack`) |
-| `get_server_log_history` | `source`: `game` (default; `from`, `tail`) or `pod` (`before` cursor) (`/servers/{name}/logs/history`, `/servers/{name}/logs/pod/history`) |
+| `get_server_log_history` | `source`: `game` (default) or `pod`, a page at a time; `before`: the cursor returned with the previous page (`/servers/{name}/logs/history`, `/servers/{name}/logs/pod/history`) |
 | `list_captures` | Network capture metadata, never capture files (`/servers/{name}:captures`) |
 | `get_cluster_overview` | `part`: `view` (default; nodes), `info` (versions) or `stats` (capacity) (`/cluster[/info\|/stats]`) |
-| `get_fleet` | `part`: `inventory` (default) or `placements`; `namespace`, `limit` (`/fleet/inventory`, `/fleet/placements`) |
-| `list_backup_destinations` | All destinations, or one by `name` (`/backup-destinations[/{name}]`) |
-| `list_dns_zones` | All zones, one `zone`, or its `records` (`/dns/zones[/{name}[/records]]`) |
+| `get_fleet` | `part`: `inventory` (default) or `placements`; `limit`, and `namespace` for placements only (`/fleet/inventory`, `/fleet/placements`) |
+| `list_backup_destinations` | All destinations, or one by `name`, in `namespace` (`/backup-destinations[/{name}]`) |
+| `list_dns_zones` | All zones, one `zone` (domain such as `example.com`, or object name `example-com`), or its `records` (`/dns/zones[/{name}[/records]]`) |
 | `list_audit_events` | *Admin.* Audit log entries, newest first; `limit`, `before` (`/admin/audit`) |
 | `verify_audit_chain` | *Admin.* Whether the audit hash chain is intact (`/admin/audit/verify`) |
 | `list_roles` | Roles, or the permission catalog with `permissions` (`/roles`, `/roles/permissions`) |
-| `list_users` | *Admin.* Users, or one user's role bindings by `id` (`/users`, `/users/{id}/bindings`) |
+| `list_users` | *Admin.* Users, or one user's role bindings in every cluster by `id` (`/users`, `/users/{id}/bindings`) |
 | `get_installation` | Version, standalone or local cluster, instance name (`/admin/installation`) |
 
 Left out on purpose: server files (reading them can start a file pod for a
-stopped server), the console and other websockets, the `/events` stream,
+stopped server), the modpack read (it adopts a legacy server's modpack into
+its spec), the console and other websockets, the `/events` stream,
 every download (backups, captures, logs, audit export) and every route that
 returns credentials (tunnel and SFTP credentials, MCP tokens, registry keys,
 security settings). The API's MCP token allow-list must list a route before a

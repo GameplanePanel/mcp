@@ -26,7 +26,6 @@ func TestViewTableIsTheExpectedRouteSet(t *testing.T) {
 		"players_whitelist":   "/servers/{name}/players/whitelist",
 		"mods":                "/servers/{name}/mods",
 		"mod_versions":        "/servers/{name}/mods/updates",
-		"modpack":             "/servers/{name}/modpack",
 		"game_log_history":    "/servers/{name}/logs/history",
 		"pod_log_history":     "/servers/{name}/logs/pod/history",
 		"captures":            "/servers/{name}:captures",
@@ -71,7 +70,7 @@ func TestViewTableIsTheExpectedRouteSet(t *testing.T) {
 // TestViewTableExcludesUnsafeRoutes guards against a later edit adding a
 // route that starts a pod, streams, downloads or returns credentials.
 func TestViewTableExcludesUnsafeRoutes(t *testing.T) {
-	banned := []string{"/files", "/ws/", "/events", "download", "export", "credentials", "/sftp", "mcp-tokens", "/share", "security", "/config", ":capture-file", "/console", "/actions"}
+	banned := []string{"/modpack", "/files", "/ws/", "/events", "download", "export", "credentials", "/sftp", "mcp-tokens", "/share", "security", "/config", ":capture-file", "/console", "/actions"}
 	for name, v := range views {
 		for _, b := range banned {
 			if strings.Contains(v.path, b) {
@@ -90,7 +89,7 @@ func TestReadViewBuildsPathAndQuery(t *testing.T) {
 
 	got, err := c.ReadView(clusterCtx("edge"), "game_log_history",
 		map[string]string{"name": "mc-1"},
-		map[string]string{"namespace": "games-2", "tail": "50", "from": ""})
+		map[string]string{"namespace": "games-2", "before": "c1", "other": ""})
 	if err != nil {
 		t.Fatalf("ReadView: %v", err)
 	}
@@ -111,11 +110,11 @@ func TestReadViewBuildsPathAndQuery(t *testing.T) {
 		t.Fatalf("requests = %d, want 3", len(reqs))
 	}
 	q := reqs[0].query
-	if q.Get("cluster") != "edge" || q.Get("namespace") != "games-2" || q.Get("tail") != "50" {
-		t.Errorf("query = %v, want cluster, namespace and tail", q)
+	if q.Get("cluster") != "edge" || q.Get("namespace") != "games-2" || q.Get("before") != "c1" {
+		t.Errorf("query = %v, want cluster, namespace and before", q)
 	}
-	if q.Has("from") {
-		t.Errorf("empty from was sent: %v", q)
+	if q.Has("other") {
+		t.Errorf("empty undeclared key was sent: %v", q)
 	}
 	if reqs[1].path != "/servers/mc-1:captures" || reqs[2].path != "/users/7/bindings" {
 		t.Errorf("paths = %q, %q", reqs[1].path, reqs[2].path)

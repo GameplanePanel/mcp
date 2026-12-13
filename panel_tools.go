@@ -34,7 +34,6 @@ var panelToolNames = []string{
 	"list_players",
 	"list_mods",
 	"check_mod_versions",
-	"get_modpack",
 	"get_server_log_history",
 	"list_captures",
 	"get_cluster_overview",
@@ -108,10 +107,8 @@ type logHistoryInput struct {
 	Cluster   string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID. Empty: the local cluster."`
 	Name      string `json:"name" jsonschema:"GameServer name."`
 	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace of the server. Empty: the panel's default games namespace."`
-	Source    string `json:"source,omitempty" jsonschema:"game (default): the game's own log history kept by the agent. pod: the server pod's container log history, paged with before."`
-	From      string `json:"from,omitempty" jsonschema:"Only with source game: where to start reading, as the agent's history accepts it."`
-	Tail      int    `json:"tail,omitempty" jsonschema:"Only with source game: number of lines from the end."`
-	Before    string `json:"before,omitempty" jsonschema:"Only with source pod: the paging cursor returned by the previous page."`
+	Source    string `json:"source,omitempty" jsonschema:"game (default): the game's own log history kept by the agent. pod: the server pod's container log history."`
+	Before    string `json:"before,omitempty" jsonschema:"Optional paging cursor: the before value returned with the previous page. Empty: the newest page."`
 }
 
 type clusterOverviewInput struct {
@@ -122,18 +119,19 @@ type clusterOverviewInput struct {
 type fleetInput struct {
 	Cluster   string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID. Empty: every cluster you may read."`
 	Part      string `json:"part,omitempty" jsonschema:"inventory (default): each cluster's nodes, health and capacity. placements: the templates available per cluster and namespace."`
-	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace filter."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace filter, placements only."`
 	Limit     int    `json:"limit,omitempty" jsonschema:"Optional maximum number of items."`
 }
 
-type namedInput struct {
-	Cluster string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID. Empty: the local cluster."`
-	Name    string `json:"name,omitempty" jsonschema:"Optional name. Empty lists all; set returns that one object."`
+type destinationsInput struct {
+	Cluster   string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID. Empty: the local cluster."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace. Empty: the panel's default games namespace."`
+	Name      string `json:"name,omitempty" jsonschema:"Optional destination name. Empty lists all; set returns that one destination."`
 }
 
 type dnsZonesInput struct {
 	Cluster string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID. Empty: the local cluster."`
-	Zone    string `json:"zone,omitempty" jsonschema:"Optional zone name. Empty lists all zones; set returns that zone."`
+	Zone    string `json:"zone,omitempty" jsonschema:"Optional zone, as its domain (example.com) or its object name (example-com). Empty lists all zones; set returns that zone."`
 	Records bool   `json:"records,omitempty" jsonschema:"With zone: return the zone's records instead of the zone."`
 }
 
@@ -147,8 +145,7 @@ type rolesInput struct {
 }
 
 type usersInput struct {
-	ID      string `json:"id,omitempty" jsonschema:"Optional user ID. Empty lists users; set returns that user's role bindings."`
-	Cluster string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID, for a user's bindings."`
+	ID string `json:"id,omitempty" jsonschema:"Optional user ID. Empty lists users; set returns that user's role bindings in every cluster."`
 }
 
 // --- registration ---
@@ -177,7 +174,7 @@ func registerPanelTools(s *mcp.Server, c reader.Reader) {
 		}))
 	}
 	serverTool("get_server_status", "server_status",
-		"Live status of a game server as its agent reports it (state and the module's status metrics).")
+		"Live status of a game server as its agent reports it (state and the module's status metrics). The agent may query the game over RCON to answer.")
 	serverTool("get_server_capabilities", "server_capabilities",
 		"Network capture support for a game server: the transports it can use and the capture limits.")
 	serverTool("get_server_access", "server_access",
@@ -188,10 +185,8 @@ func registerPanelTools(s *mcp.Server, c reader.Reader) {
 		"Mods or plugins installed on a game server, as its agent reports them.")
 	serverTool("check_mod_versions", "mod_versions",
 		"For each managed mod on a game server, whether its registry offers a newer version. Reads the registries; installs nothing.")
-	serverTool("get_modpack", "modpack",
-		"The modpack installed on a game server, if any, with its version.")
 	serverTool("list_captures", "captures",
-		"Network captures recorded for a game server: metadata only, never the capture files.")
+		"Network captures recorded for a game server: metadata only, never the capture files. The panel records each read in its audit log.")
 
 	mcp.AddTool(s, readOnlyTool("list_players",
 		"Players of a game server: online now (default), banned, operators or whitelist."+perUser,
@@ -207,23 +202,14 @@ func registerPanelTools(s *mcp.Server, c reader.Reader) {
 	}))
 
 	mcp.AddTool(s, readOnlyTool("get_server_log_history",
-		"Older log lines of a game server: the game's own log history (source=game) or the pod's container log history (source=pod)."+perUser,
+		"Older log lines of a game server, a page at a time: the game's own log history (source=game) or the pod's container log history (source=pod). Page back with the returned before cursor."+perUser,
 	), viewHandler(c, func(in logHistoryInput) (viewCall, error) {
+		q := map[string]string{"before": in.Before}
 		switch in.Source {
 		case "", "game":
-			if in.Before != "" {
-				return viewCall{}, errors.New("before applies to source=pod only")
-			}
-			return serverCall(in.Cluster, "game_log_history", in.Name, in.Namespace, map[string]string{
-				"from": in.From, "tail": positive(int64(in.Tail)),
-			}), nil
+			return serverCall(in.Cluster, "game_log_history", in.Name, in.Namespace, q), nil
 		case "pod":
-			if in.From != "" || in.Tail != 0 {
-				return viewCall{}, errors.New("from and tail apply to source=game only")
-			}
-			return serverCall(in.Cluster, "pod_log_history", in.Name, in.Namespace, map[string]string{
-				"before": in.Before,
-			}), nil
+			return serverCall(in.Cluster, "pod_log_history", in.Name, in.Namespace, q), nil
 		}
 		return viewCall{}, fmt.Errorf("source must be game or pod (got %q)", in.Source)
 	}))
@@ -249,6 +235,9 @@ func registerPanelTools(s *mcp.Server, c reader.Reader) {
 		if err != nil {
 			return viewCall{}, err
 		}
+		if view == "fleet_inventory" && in.Namespace != "" {
+			return viewCall{}, errors.New("namespace applies to part=placements only")
+		}
 		return viewCall{cluster: in.Cluster, view: view, query: map[string]string{
 			"namespace": in.Namespace, "limit": positive(int64(in.Limit)),
 		}}, nil
@@ -256,25 +245,27 @@ func registerPanelTools(s *mcp.Server, c reader.Reader) {
 
 	mcp.AddTool(s, readOnlyTool("list_backup_destinations",
 		"Backup destinations (where backups are stored), or one destination by name. Credentials are never included."+perUser,
-	), viewHandler(c, func(in namedInput) (viewCall, error) {
+	), viewHandler(c, func(in destinationsInput) (viewCall, error) {
+		q := map[string]string{"namespace": in.Namespace}
 		if in.Name == "" {
-			return viewCall{cluster: in.Cluster, view: "backup_destinations"}, nil
+			return viewCall{cluster: in.Cluster, view: "backup_destinations", query: q}, nil
 		}
-		return viewCall{cluster: in.Cluster, view: "backup_destination", pathArgs: map[string]string{"name": in.Name}}, nil
+		return viewCall{cluster: in.Cluster, view: "backup_destination", pathArgs: map[string]string{"name": in.Name}, query: q}, nil
 	}))
 
 	mcp.AddTool(s, readOnlyTool("list_dns_zones",
 		"DNS zones managed by the panel, one zone by name, or a zone's records."+perUser,
 	), viewHandler(c, func(in dnsZonesInput) (viewCall, error) {
+		zone := zoneObjectName(in.Zone)
 		switch {
-		case in.Zone == "" && in.Records:
+		case zone == "" && in.Records:
 			return viewCall{}, errors.New("records needs zone")
-		case in.Zone == "":
+		case zone == "":
 			return viewCall{cluster: in.Cluster, view: "dns_zones"}, nil
 		case in.Records:
-			return viewCall{cluster: in.Cluster, view: "dns_records", pathArgs: map[string]string{"name": in.Zone}}, nil
+			return viewCall{cluster: in.Cluster, view: "dns_records", pathArgs: map[string]string{"name": zone}}, nil
 		}
-		return viewCall{cluster: in.Cluster, view: "dns_zone", pathArgs: map[string]string{"name": in.Zone}}, nil
+		return viewCall{cluster: in.Cluster, view: "dns_zone", pathArgs: map[string]string{"name": zone}}, nil
 	}))
 
 	mcp.AddTool(s, readOnlyTool("list_audit_events",
@@ -302,15 +293,12 @@ func registerPanelTools(s *mcp.Server, c reader.Reader) {
 		"Panel users, or one user's role bindings by user ID. Needs user management permission (administrators)."+perUser,
 	), viewHandler(c, func(in usersInput) (viewCall, error) {
 		if in.ID == "" {
-			if in.Cluster != "" {
-				return viewCall{}, errors.New("cluster applies to a user's bindings only (set id)")
-			}
 			return viewCall{view: "users"}, nil
 		}
 		if _, err := strconv.ParseInt(in.ID, 10, 64); err != nil {
 			return viewCall{}, fmt.Errorf("id must be a numeric user ID (got %q)", in.ID)
 		}
-		return viewCall{cluster: in.Cluster, view: "user_bindings", pathArgs: map[string]string{"id": in.ID}}, nil
+		return viewCall{view: "user_bindings", pathArgs: map[string]string{"id": in.ID}}, nil
 	}))
 
 	mcp.AddTool(s, readOnlyTool("get_installation",
@@ -325,6 +313,14 @@ func serverCall(cluster, view, name, namespace string, query map[string]string) 
 		q[k] = v
 	}
 	return viewCall{cluster: cluster, view: view, pathArgs: map[string]string{"name": name}, query: q}
+}
+
+// zoneObjectName turns a DNS zone into the DNSZone object name the API's
+// /dns/zones/{name} routes take: lower case, no trailing dot, dots as dashes
+// (example.com. becomes example-com). An object name passes through.
+func zoneObjectName(zone string) string {
+	z := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zone)), ".")
+	return strings.ReplaceAll(z, ".", "-")
 }
 
 // pick maps an enum argument onto a view name.
