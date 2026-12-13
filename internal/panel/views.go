@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -169,13 +170,10 @@ func prettyJSON(body string) string {
 	if trimmed == "" || !json.Valid([]byte(trimmed)) {
 		return body
 	}
-	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+	// json.Indent keeps numbers and key order exactly as the API sent them.
+	var out bytes.Buffer
+	if err := json.Indent(&out, []byte(trimmed), "", "  "); err != nil {
 		return body
 	}
-	out, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return body
-	}
-	return string(out)
+	return out.String()
 }
