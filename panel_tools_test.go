@@ -25,7 +25,7 @@ type panelRecorder struct {
 
 func (p *panelRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
-	p.reqs = append(p.reqs, r.Clone(context.Background()))
+	p.reqs = append(p.reqs, r.Clone(r.Context()))
 	p.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"path":"`+r.URL.Path+`"}`)

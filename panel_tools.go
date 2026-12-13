@@ -109,9 +109,9 @@ type logHistoryInput struct {
 	Name      string `json:"name" jsonschema:"GameServer name."`
 	Namespace string `json:"namespace,omitempty" jsonschema:"Optional namespace of the server. Empty: the panel's default games namespace."`
 	Source    string `json:"source,omitempty" jsonschema:"game (default): the game's own log history kept by the agent. pod: the server pod's container log history, paged with before."`
-	From      string `json:"from,omitempty" jsonschema:"source=game only: where to start reading, as the agent's history accepts it."`
-	Tail      int    `json:"tail,omitempty" jsonschema:"source=game only: number of lines from the end."`
-	Before    string `json:"before,omitempty" jsonschema:"source=pod only: the paging cursor returned by the previous page."`
+	From      string `json:"from,omitempty" jsonschema:"Only with source game: where to start reading, as the agent's history accepts it."`
+	Tail      int    `json:"tail,omitempty" jsonschema:"Only with source game: number of lines from the end."`
+	Before    string `json:"before,omitempty" jsonschema:"Only with source pod: the paging cursor returned by the previous page."`
 }
 
 type clusterOverviewInput struct {
