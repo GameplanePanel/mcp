@@ -6,7 +6,10 @@ The **mcp-server** [optional] is a strictly **read-only** [Model Context Protoco
 (MCP) server for Gameplane. It lets an AI assistant read state — 7 of
 Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod
 logs — and get a suggested fix as plain text (YAML and/or `kubectl` commands)
-for a human operator to review and run.
+for a human operator to review and run. In per-user mode it also reads panel
+data that exists only behind the Gameplane API: live server status, players,
+mods, log history, cluster and fleet views, backup destinations, DNS zones,
+the audit log, roles and users.
 
 This repository is checked out as the `mcp-server/` submodule of
 [GameplanePanel/Gameplane](https://github.com/GameplanePanel/Gameplane), which
@@ -16,7 +19,9 @@ coverage and govulncheck for this module run in this repository's own CI.
 ## Two modes
 
 The server runs in one of two modes, chosen by `serve` at start-up. Both use
-the same tools and the same read-only interface.
+the same tools and the same read-only interface. The
+[panel-only tools](#panel-only-tools-per-user-mode) need per-user mode: in
+break-glass mode they answer "per-user mode only".
 
 ### Per-user mode (recommended)
 
@@ -108,7 +113,10 @@ is a hard invariant, held by two layers:
    - the break-glass `*kube.Client` (`internal/kube`), whose typed and dynamic
      clientsets are **unexported fields**;
    - the per-user `*panel.Client` (`internal/panel`), which builds every
-     request in one helper that issues only `GET`.
+     request in one helper that issues only `GET`. The panel-only tools
+     (`panel_tools.go`) reach it through `reader.ViewReader`, whose one
+     method, `ReadView`, takes a view name from a fixed table of GET routes
+     (`internal/panel/views.go`), never a path.
 
    A handler that holds a `reader.Reader` therefore cannot call
    `Create`/`Update`/`Delete`/`Patch`/`Apply` through it. The boundary is a
@@ -165,6 +173,48 @@ Every tool except `propose_fix` also takes these optional arguments:
 
 `propose_fix` accepts `cluster` but not `server`. Its reads follow the same
 rules as the get tools.
+
+### Panel-only tools (per-user mode)
+
+These read Gameplane API routes that have no Kubernetes equivalent. Each is
+one `GET` as the token's user, so the panel's own permission checks decide
+what comes back (a tool marked *admin* returns "permission denied" for a user
+without that permission). Every one takes an optional `cluster`; server tools
+also take the server `name` and an optional `namespace` (empty: the panel's
+default games namespace). JSON responses are returned indented.
+
+| Tool | Reads (API route) |
+|---|---|
+| `whoami` | The token's user (`/users/me`) |
+| `list_clusters` | Registered clusters you may read, with the IDs for `cluster` (`/clusters`) |
+| `list_namespaces` | Gameplane namespaces you may read (`/namespaces`) |
+| `get_server_status` | Live status from the server's agent (`/servers/{name}/status`) |
+| `get_server_capabilities` | Network capture transports and limits (`/servers/{name}/capabilities`) |
+| `get_server_access` | Your own permissions on the server (`/servers/{name}/access`) |
+| `get_effective_template` | The template the server actually runs (`/servers/{name}/template`) |
+| `list_players` | `list`: `online` (default), `banned`, `operators` or `whitelist` (`/servers/{name}/players[/…]`) |
+| `list_mods` | Installed mods or plugins (`/servers/{name}/mods`) |
+| `check_mod_versions` | Newer versions offered by the mods' registries; installs nothing (`/servers/{name}/mods/updates`) |
+| `get_modpack` | The installed modpack (`/servers/{name}/modpack`) |
+| `get_server_log_history` | `source`: `game` (default; `from`, `tail`) or `pod` (`before` cursor) (`/servers/{name}/logs/history`, `/servers/{name}/logs/pod/history`) |
+| `list_captures` | Network capture metadata, never capture files (`/servers/{name}:captures`) |
+| `get_cluster_overview` | `part`: `view` (default; nodes), `info` (versions) or `stats` (capacity) (`/cluster[/info\|/stats]`) |
+| `get_fleet` | `part`: `inventory` (default) or `placements`; `namespace`, `limit` (`/fleet/inventory`, `/fleet/placements`) |
+| `list_backup_destinations` | All destinations, or one by `name` (`/backup-destinations[/{name}]`) |
+| `list_dns_zones` | All zones, one `zone`, or its `records` (`/dns/zones[/{name}[/records]]`) |
+| `list_audit_events` | *Admin.* Audit log entries, newest first; `limit`, `before` (`/admin/audit`) |
+| `verify_audit_chain` | *Admin.* Whether the audit hash chain is intact (`/admin/audit/verify`) |
+| `list_roles` | Roles, or the permission catalog with `permissions` (`/roles`, `/roles/permissions`) |
+| `list_users` | *Admin.* Users, or one user's role bindings by `id` (`/users`, `/users/{id}/bindings`) |
+| `get_installation` | Version, standalone or local cluster, instance name (`/admin/installation`) |
+
+Left out on purpose: server files (reading them can start a file pod for a
+stopped server), the console and other websockets, the `/events` stream,
+every download (backups, captures, logs, audit export) and every route that
+returns credentials (tunnel and SFTP credentials, MCP tokens, registry keys,
+security settings). The API's MCP token allow-list must list a route before a
+token can read it; the Gameplane release that ships this server's version
+carries the matching list.
 
 In per-user mode, a cluster that fails for any reason other than 403 or 404
 during a list is reported in the response: its `metadata.resourceVersion`

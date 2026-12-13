@@ -36,7 +36,7 @@ const unavailableClustersPrefix = "unavailable clusters: "
 // registration order. main_test.go uses it to assert the read-only
 // invariant (no name/description implying a mutating verb) without needing
 // a live server round-trip for that specific check.
-var registeredToolNames = []string{
+var registeredToolNames = append([]string{
 	"list_gameplane_resources",
 	"get_gameplane_resource",
 	"list_pods",
@@ -44,7 +44,7 @@ var registeredToolNames = []string{
 	"list_events",
 	"get_pod_logs",
 	"propose_fix",
-}
+}, panelToolNames...)
 
 // readOnlyTool builds a *mcp.Tool with ReadOnlyHint set, so any MCP client
 // sees the read-only guarantee in the tool's own advertised annotations, not
@@ -108,6 +108,8 @@ func registerTools(s *mcp.Server, c reader.Reader) {
 			"tool never applies anything itself — it only reads cluster state (best "+
 			"effort) to ground its suggestion and returns text.",
 	), proposeFixHandler(c))
+
+	registerPanelTools(s, c)
 }
 
 // --- list_gameplane_resources ---
