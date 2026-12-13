@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Optional, strictly **read-only** Model Context Protocol (MCP) server that exposes Gameplane state to an AI assistant. It reads 7 of Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod logs, and returns suggested fixes as plain text (YAML and/or `kubectl` commands) for a human operator to review and apply. It runs in one of two modes:
+Optional, strictly **read-only** Model Context Protocol (MCP) server that exposes Gameplane state to an AI assistant. It reads 7 of Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod logs, in per-user mode also panel data that exists only behind the Gameplane API (agent status, players, mods, log history, cluster and fleet views, backup destinations, DNS zones, audit log, roles, users), and returns suggested fixes as plain text (YAML and/or `kubectl` commands) for a human operator to review and apply. It runs in one of two modes:
 
 - **Per-user** (`GAMEPLANE_PANEL_URL` set): reads through the Gameplane API as the owner of an MCP token, across the clusters that user may read. The process holds no Kubernetes credentials.
 - **Break-glass** (no panel URL): reads the local cluster directly with the process's Kubernetes credentials, optionally limited to a namespace allow-list. For administrators; works while the API is down.
@@ -17,7 +17,7 @@ It speaks MCP (JSON-RPC 2.0) over stdio, not a network port.
 
 ## Responsibilities
 
-1. **Expose read-only MCP tools** — 7 tools listed below, all List/Get-shaped or text-generating.
+1. **Expose read-only MCP tools** — 28 tools listed below (7 core tools in both modes, 21 panel-only tools in per-user mode), all List/Get-shaped or text-generating.
 2. **Guarantee read-only operation** — through layered enforcement (see Key Invariants).
 3. **Index 7 of Gameplane's 9 CRDs** — GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (not Cluster or NetworkCapture), by name and optional label selector.
 4. **Expose core Kubernetes resources** — Pods, Events, and pod logs, scoped to namespace (or all namespaces in the selected scope).
@@ -39,12 +39,14 @@ It speaks MCP (JSON-RPC 2.0) over stdio, not a network port.
 ```
 mcp-server/
 ├── main.go                   # Entry point; idle/serve subcommands (serve flags, mode selection); newMCPServer
-├── tools.go                  # Tool registration; 7 handler functions taking reader.Reader; readOnlyTool helper
+├── tools.go                  # Tool registration; 7 core handler functions taking reader.Reader; readOnlyTool helper
+├── panel_tools.go            # 21 panel-only tools; each names a view and reads it through reader.ViewReader
 ├── fixadvice.go              # Heuristic advice text; buildFixSuggestion; matchFixRules
 ├── main_test.go              # Tool-set registration tests; kube client invariant tripwire
 ├── panel_invariants_test.go  # Panel client invariant tripwire; both clients satisfy reader.Reader
+├── panel_tools_test.go       # Panel-only tools: route per tool, argument errors, break-glass refusal
 ├── internal/reader/
-│   └── reader.go             # Reader interface (six read methods); Target and WithTarget/TargetFrom context helpers
+│   └── reader.go             # Reader interface (six read methods); ViewReader (ReadView); Target and WithTarget/TargetFrom context helpers
 ├── internal/kube/
 │   ├── client.go             # Break-glass Client; namespace allow-list (WithNamespaces, ParseNamespaces); List/Get methods; CRDKinds registry
 │   ├── allowlist_test.go     # Allow-list and cluster-rejection tests (fake clientsets)
@@ -52,8 +54,10 @@ mcp-server/
 ├── internal/panel/
 │   ├── client.go             # Per-user Client; New; single GET request helper (get); kind→path table; per-kind reads
 │   ├── fanout.go             # Cross-cluster fan-out for list calls; cluster annotation; unavailable-cluster notice
+│   ├── views.go              # Fixed view table (name → GET route + allowed query keys); ReadView; argument validation
 │   ├── client_test.go        # httptest-based path, header, error and conversion tests
 │   ├── fanout_test.go        # Fan-out merge, unavailable and skipped-cluster tests
+│   ├── views_test.go         # Pinned view table, excluded routes, ReadView path/query/validation
 │   └── source_test.go        # Source tripwire: GET-only HTTP usage in the package
 ├── go.mod                    # Dependencies
 ├── go.sum
@@ -74,9 +78,9 @@ mcp-server/
   - Logging: `slog` writes to stderr, since stdout is the MCP stream. `main` sets the default handler first.
   - Usage example: `kubectl exec -i deploy/gameplane-mcp-server -n <ns> -- /mcp-server serve` (break-glass), or `GAMEPLANE_PANEL_URL=… GAMEPLANE_MCP_TOKEN=gpmcp_… mcp-server serve` (per-user).
 
-### Registered tools (7 total)
+### Registered tools (28 total)
 
-From `tools.go` `registeredToolNames`:
+From `tools.go` `registeredToolNames` (the 7 core tools below, then `panelToolNames` from `panel_tools.go`):
 
 | Tool | Input | Output |
 |---|---|---|
@@ -95,6 +99,42 @@ From `tools.go` `registeredToolNames`:
 
 Pod logs read the complete finite Kubernetes tail response while retaining only a 256 KiB rolling buffer. Long lines can make the requested tail exceed 4 MiB; the returned suffix still includes the actual final bytes. Request cancellation and stream read failures return errors instead of presenting partial output as the newest logs. In per-user mode, logs come from the API's server-log route (`/servers/{name}/logs/pod/tail`), or from `/admin/system-logs/{api|operator}` for the Gameplane API and operator pods. Tail length is clamped: 0 becomes 200, values above 5000 become 5000.
 
+### Panel-only tools (21, per-user mode)
+
+From `panel_tools.go` `panelToolNames`. Each handler checks that the reader implements `reader.ViewReader` (only `*panel.Client` does) and otherwise returns `errPerUserOnly` ("this tool is available in per-user mode only …") before reading its input. It then maps its input onto one view name from `internal/panel/views.go` and calls `ReadView`. Tools that read one cluster take an optional `cluster` (added as the `cluster` query, as for every panel read; empty means the local cluster, no fan-out); `whoami`, `list_clusters`, `list_audit_events`, `verify_audit_chain`, `list_roles`, `list_users` and `get_installation` take none. JSON bodies are re-indented with `json.Indent` (numbers kept exact); other bodies are returned as is. No view changes panel or cluster state: `/servers/{name}:captures` is audited by the API, and status and player reads may make the agent query the game over RCON.
+
+| Tool | Input | View → route |
+|---|---|---|
+| `whoami` | — | `whoami` → `/users/me` |
+| `list_clusters` | — | `clusters` → `/clusters` |
+| `list_namespaces` | `cluster` | `namespaces` → `/namespaces` |
+| `get_server_status` | `name`, `namespace` | `server_status` → `/servers/{name}/status` |
+| `get_server_capabilities` | `name`, `namespace` | `server_capabilities` → `/servers/{name}/capabilities` |
+| `get_server_access` | `name`, `namespace` | `server_access` → `/servers/{name}/access` |
+| `get_effective_template` | `name`, `namespace` | `server_template` → `/servers/{name}/template` |
+| `list_players` | `name`, `namespace`, `list` (`online` default, `banned`, `operators`, `whitelist`) | `players[_banned\|_operators\|_whitelist]` → `/servers/{name}/players[/banned\|/operators\|/whitelist]` |
+| `list_mods` | `name`, `namespace` | `mods` → `/servers/{name}/mods` |
+| `check_mod_versions` | `name`, `namespace` | `mod_versions` → `/servers/{name}/mods/updates` |
+| `get_server_log_history` | `name`, `namespace`, `source` (`game` default, `pod`), `before` (paging cursor from the previous page) | `game_log_history` → `/servers/{name}/logs/history`; `pod_log_history` → `/servers/{name}/logs/pod/history` |
+| `list_captures` | `name`, `namespace` | `captures` → `/servers/{name}:captures` |
+| `get_cluster_overview` | `part` (`view` default, `info`, `stats`) | `cluster[_info\|_stats]` → `/cluster[/info\|/stats]` |
+| `get_fleet` | `part` (`inventory` default, `placements`), `limit`, `namespace` (placements only; refused with inventory, which the API rejects) | `fleet_inventory` → `/fleet/inventory`; `fleet_placements` → `/fleet/placements` |
+| `list_backup_destinations` | optional `name`, `namespace` | `backup_destinations` → `/backup-destinations`; `backup_destination` → `/backup-destinations/{name}` |
+| `list_dns_zones` | optional `zone` (lower-cased, trailing dot dropped, dots as dashes: `example.com` → `example-com`, the DNSZone object name), `records` (needs `zone`) | `dns_zones` → `/dns/zones`; `dns_zone` → `/dns/zones/{name}`; `dns_records` → `/dns/zones/{name}/records` |
+| `list_audit_events` | `limit`, `before` | `audit` → `/admin/audit` |
+| `verify_audit_chain` | — | `audit_verify` → `/admin/audit/verify` |
+| `list_roles` | `permissions` | `roles` → `/roles`; `permissions` → `/roles/permissions` |
+| `list_users` | optional numeric `id` (bindings cover every cluster) | `users` → `/users`; `user_bindings` → `/users/{id}/bindings` |
+| `get_installation` | — | `installation` → `/admin/installation` |
+
+View rules (`internal/panel/views.go`):
+
+- The view table is the complete set of routes these tools reach; `TestViewTableIsTheExpectedRouteSet` pins it. An unknown view name is an error.
+- Path arguments must match `^[A-Za-z0-9]([A-Za-z0-9._-]{0,252})?$` (one segment: no `/`, `:`, `?` or leading `.`/`-`) and are required when the route has the placeholder. A path argument the route does not use is refused.
+- Only the query keys a view declares are forwarded; another non-empty key is refused, and empty values are dropped. Values are capped at 2048 bytes. Rejected arguments send no request.
+- Deliberately absent (and guarded by `TestViewTableExcludesUnsafeRoutes`): `/servers/{name}/files/*` (a GET can start a file pod for a stopped server), `/servers/{name}/modpack` (a GET adopts a legacy server's modpack into its spec), websockets, the `/events` SSE stream, downloads (backup archives, capture files, log download, audit export) and credential routes (tunnel credentials, SFTP, MCP tokens, registry share, security settings, config).
+- The API's MCP token guard (`MCPTokenRoutes` in `api/internal/auth/mcptokens.go`) must allow each route; the Gameplane release that pins this version carries the matching list.
+
 **Artifact scope:**
 - **7 of Gameplane's 9 CRDs** (not Cluster or NetworkCapture): GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (4 namespaced, 3 cluster-scoped; verified against `CRDKinds` in `internal/kube/client.go`).
 - **Core resources**: `v1` Pods, Events, `pods/log` subresource.
@@ -103,6 +143,7 @@ Pod logs read the complete finite Kubernetes tail response while retaining only 
 ### Reader contract (`internal/reader`)
 
 - `Reader` interface: `ListCRD`, `GetCRD`, `ListPods`, `GetPod`, `ListEvents`, `PodLogs`. Implemented by `*kube.Client` and `*panel.Client`. Both satisfy it, checked by `var _` assertions and `TestReadersImplementInterface`.
+- `ViewReader` interface: `ReadView(ctx, view, pathArgs, query) (string, error)`. Implemented by `*panel.Client` only; the panel-only tools type-assert the `Reader` they hold to it.
 - `Target{Cluster, Server}` travels in the context (`WithTarget` / `TargetFrom`, unexported context key). Each tool handler sets it from its input before calling the reader.
 
 ### Per-user API contract (`internal/panel`)
@@ -130,7 +171,7 @@ The read-only guarantee rests on layered enforcement: the handler boundary (meth
 
 - Every tool handler (`tools.go`, `fixadvice.go`) takes a `reader.Reader`. Its method set is the six List/Get-shaped methods only.
 - **Break-glass `kube.Client`** holds two unexported fields, `typed kubernetes.Interface` and `dynamic dynamic.Interface`, and its only exported methods are the six reader methods plus `New`, `NewFrom`, `WithNamespaces` and `ParseNamespaces`.
-- **Per-user `panel.Client`** holds an HTTP client, base URL, token and session ID. Its only exported methods are the six reader methods plus `New`. Every request is built in one unexported helper, `get`, which uses `http.NewRequestWithContext(ctx, http.MethodGet, …)`.
+- **Per-user `panel.Client`** holds an HTTP client, base URL, token and session ID. Its only exported methods are the six reader methods, `ReadView` (fixed view table, GET only) and `New`. Every request is built in one unexported helper, `get`, which uses `http.NewRequestWithContext(ctx, http.MethodGet, …)`.
 - **What the boundary enforces**: a caller that holds only a `reader.Reader` cannot reach the Kubernetes clientsets or the panel's request builder, so no tool handler can call a mutating method through it.
 - **What it does not enforce**: the boundary is a method-set convention, not a compile-time guarantee. `runServe` loads the `*rest.Config` itself (`ctrl.GetConfig()`). Layer 2 is what stops mutation.
 
@@ -222,6 +263,8 @@ The per-user client uses only the standard library (`net/http`, `crypto/tls`, `c
 - `internal/panel/client_test.go` — each reader method's path and query; bearer and session headers; GET only; 401/403/404 messages; token absent from errors; server event conversion; GameServer 403 fallback to `/users/me/servers`; `New` URL and token validation; log tail clamp and system-logs routing; server-required error.
 - `internal/panel/fanout_test.go` — two clusters merged and annotated; a 500 cluster listed as unavailable; a 403 cluster skipped silently; explicit `cluster` gives a single request with no `/clusters` call.
 - `internal/panel/source_test.go` — source-level GET-only tripwire.
+- `internal/panel/views_test.go` — pinned view table; excluded route fragments; `ReadView` path, query, cluster, pretty JSON, raw text, API errors; argument validation sends no request.
+- `panel_tools_test.go` — every panel-only tool against a fake API (GET, path, query); argument errors as tool errors with no request; every panel-only tool refuses in break-glass mode.
 
 ### Test commands
 

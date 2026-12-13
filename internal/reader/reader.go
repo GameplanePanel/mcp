@@ -43,3 +43,12 @@ type Reader interface {
 	ListEvents(ctx context.Context, namespace, fieldSelector string) (*corev1.EventList, error)
 	PodLogs(ctx context.Context, namespace, pod, container string, tailLines int64, previous bool) (string, error)
 }
+
+// ViewReader reads one of a fixed set of read-only Gameplane API routes by
+// view name. Only panel.Client implements it: the data behind these views
+// (agent status, players, audit log, ...) exists only behind the API, so the
+// break-glass kube.Client does not. Each view is a GET; the view table in
+// internal/panel/views.go is the complete list of routes it can reach.
+type ViewReader interface {
+	ReadView(ctx context.Context, view string, pathArgs, query map[string]string) (string, error)
+}

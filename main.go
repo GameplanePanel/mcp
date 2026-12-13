@@ -11,7 +11,10 @@
 //     implementations expose only List/Get-shaped methods (ListCRD, GetCRD,
 //     ListPods, GetPod, ListEvents, PodLogs): the break-glass *kube.Client
 //     (internal/kube) and the per-user *panel.Client (internal/panel), which
-//     issues only GET requests against the Gameplane API. A handler that
+//     issues only GET requests against the Gameplane API. The panel-only
+//     tools (panel_tools.go) also use reader.ViewReader, which only
+//     *panel.Client implements: ReadView takes a view name from the fixed
+//     table of GET routes in internal/panel/views.go, never a path. A handler that
 //     holds a reader.Reader cannot call Create/Update/Delete/Patch/Apply
 //     through it. This is a code convention enforced by the method sets,
 //     not a compile-time guarantee: runServe loads the *rest.Config itself.
@@ -203,8 +206,12 @@ func newMCPServer(c reader.Reader) *mcp.Server {
 			"creates, updates, patches, deletes, or applies anything. In per-user mode " +
 			"reads go through the Gameplane API as the token's user, across the clusters " +
 			"that user may read (pass cluster to pick one; list results are annotated " +
-			"gameplane.local/cluster). In break-glass mode reads go to the local " +
-			"cluster's Gameplane namespaces only.",
+			"gameplane.local/cluster), and the panel-only tools (whoami, list_clusters, " +
+			"server status, players, mods, log history, cluster and fleet views, backup " +
+			"destinations, DNS zones, audit log, roles, users) read panel data that has " +
+			"no Kubernetes equivalent. In break-glass mode reads go to the local " +
+			"cluster's Gameplane namespaces only, and the panel-only tools answer " +
+			"\"per-user mode only\".",
 	})
 	registerTools(server, c)
 	return server
