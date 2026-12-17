@@ -97,72 +97,74 @@ func annotateCluster(anns map[string]string, id string) map[string]string {
 // unavailableNotice is the resource version that reports clusters whose
 // results are missing from a merged list.
 func unavailableNotice(ids []string) string {
-	return "unavailable clusters: " + strings.Join(ids, ", ")
+	return reader.UnavailableClustersPrefix + strings.Join(ids, ", ")
+}
+
+// mergeAcross runs list against every cluster through fanOut and merges the
+// items in /clusters order, tagging each with its cluster through annotate.
+// It returns the merged items and the resource version that names any
+// unavailable clusters ("" when every cluster answered or was skipped).
+func mergeAcross[L any, I any](ctx context.Context, c *Client, list func(context.Context) (L, error), items func(L) []I, annotate func(*I, string)) ([]I, string, error) {
+	results, unavailable, err := fanOut(ctx, c, list)
+	if err != nil {
+		return nil, "", err
+	}
+	var merged []I
+	for _, r := range results {
+		for _, it := range items(r.val) {
+			annotate(&it, r.id)
+			merged = append(merged, it)
+		}
+	}
+	rv := ""
+	if len(unavailable) > 0 {
+		rv = unavailableNotice(unavailable)
+	}
+	return merged, rv, nil
 }
 
 // listCRDAcross merges kind across every cluster, annotating each item.
 func (c *Client) listCRDAcross(ctx context.Context, k kindInfo, ns, sel string) (*unstructured.UnstructuredList, error) {
-	results, unavailable, err := fanOut(ctx, c, func(ctx context.Context) (*unstructured.UnstructuredList, error) {
+	items, rv, err := mergeAcross(ctx, c, func(ctx context.Context) (*unstructured.UnstructuredList, error) {
 		return c.listCRDLocal(ctx, k, ns, sel)
-	})
+	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items },
+		func(it *unstructured.Unstructured, id string) {
+			it.SetAnnotations(annotateCluster(it.GetAnnotations(), id))
+		})
 	if err != nil {
 		return nil, err
 	}
-	var items []unstructured.Unstructured
-	for _, r := range results {
-		for i := range r.val.Items {
-			it := r.val.Items[i]
-			it.SetAnnotations(annotateCluster(it.GetAnnotations(), r.id))
-			items = append(items, it)
-		}
-	}
 	merged := unstructuredList(k.kind, items)
-	if len(unavailable) > 0 {
-		merged.SetResourceVersion(unavailableNotice(unavailable))
+	if rv != "" {
+		merged.SetResourceVersion(rv)
 	}
 	return merged, nil
 }
 
 // listPodsAcross merges pods across every cluster, annotating each pod.
 func (c *Client) listPodsAcross(ctx context.Context, ns, sel string) (*corev1.PodList, error) {
-	results, unavailable, err := fanOut(ctx, c, func(ctx context.Context) (*corev1.PodList, error) {
+	items, rv, err := mergeAcross(ctx, c, func(ctx context.Context) (*corev1.PodList, error) {
 		return c.listPodsLocal(ctx, ns, sel)
-	})
+	}, func(l *corev1.PodList) []corev1.Pod { return l.Items },
+		func(p *corev1.Pod, id string) { p.Annotations = annotateCluster(p.Annotations, id) })
 	if err != nil {
 		return nil, err
 	}
-	merged := &corev1.PodList{}
-	for _, r := range results {
-		for i := range r.val.Items {
-			p := r.val.Items[i]
-			p.Annotations = annotateCluster(p.Annotations, r.id)
-			merged.Items = append(merged.Items, p)
-		}
-	}
-	if len(unavailable) > 0 {
-		merged.ResourceVersion = unavailableNotice(unavailable)
-	}
+	merged := &corev1.PodList{Items: items}
+	merged.ResourceVersion = rv
 	return merged, nil
 }
 
 // listEventsAcross merges events across every cluster, annotating each event.
 func (c *Client) listEventsAcross(ctx context.Context, ns, fsel string) (*corev1.EventList, error) {
-	results, unavailable, err := fanOut(ctx, c, func(ctx context.Context) (*corev1.EventList, error) {
+	items, rv, err := mergeAcross(ctx, c, func(ctx context.Context) (*corev1.EventList, error) {
 		return c.listEventsLocal(ctx, ns, fsel)
-	})
+	}, func(l *corev1.EventList) []corev1.Event { return l.Items },
+		func(e *corev1.Event, id string) { e.Annotations = annotateCluster(e.Annotations, id) })
 	if err != nil {
 		return nil, err
 	}
-	merged := &corev1.EventList{}
-	for _, r := range results {
-		for i := range r.val.Items {
-			e := r.val.Items[i]
-			e.Annotations = annotateCluster(e.Annotations, r.id)
-			merged.Items = append(merged.Items, e)
-		}
-	}
-	if len(unavailable) > 0 {
-		merged.ResourceVersion = unavailableNotice(unavailable)
-	}
+	merged := &corev1.EventList{Items: items}
+	merged.ResourceVersion = rv
 	return merged, nil
 }

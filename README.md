@@ -4,7 +4,7 @@
 
 The **mcp-server** [optional] is a strictly **read-only** [Model Context Protocol](https://modelcontextprotocol.io/)
 (MCP) server for Gameplane. It lets an AI assistant read state — 7 of
-Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod
+Gameplane's 12 CRDs (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet), Pods, Events, and pod
 logs — and get a suggested fix as plain text (YAML and/or `kubectl` commands)
 for a human operator to review and run. In per-user mode it also reads panel
 data that exists only behind the Gameplane API: live server status, players,

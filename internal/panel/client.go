@@ -37,8 +37,6 @@ const (
 	defaultPerCluster = 10 * time.Second
 	maxResponseBytes  = 32 << 20
 	maxMessageBytes   = 300
-	defaultTailLines  = 200
-	maxTailLines      = 5000
 	tokenPrefix       = "gpmcp_"
 	sessionHeader     = "X-Gameplane-MCP-Session"
 	clusterAnnotation = "gameplane.local/cluster"
@@ -347,13 +345,11 @@ func (c *Client) listCRDLocal(ctx context.Context, k kindInfo, ns, sel string) (
 		}
 		return nil, err
 	}
-	var items []unstructured.Unstructured
-	for _, n := range nss {
-		part, err := c.listCRDIn(ctx, k, n, sel)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, part.Items...)
+	items, err := eachNamespace(nss, func(n string) (*unstructured.UnstructuredList, error) {
+		return c.listCRDIn(ctx, k, n, sel)
+	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items })
+	if err != nil {
+		return nil, err
 	}
 	return unstructuredList(k.kind, items), nil
 }
@@ -377,6 +373,20 @@ func (c *Client) listCRDIn(ctx context.Context, k kindInfo, ns, sel string) (*un
 		return nil, err
 	}
 	return unstructuredList(k.kind, items), nil
+}
+
+// eachNamespace lists each namespace in order and concatenates the items.
+// The first error stops the loop and is returned.
+func eachNamespace[L any, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, error) {
+	var out []I
+	for _, n := range namespaces {
+		l, err := list(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items(l)...)
+	}
+	return out, nil
 }
 
 // ownServers reads /users/me/servers and keeps only the items in ns when ns
@@ -454,15 +464,13 @@ func (c *Client) listPodsLocal(ctx context.Context, ns, sel string) (*corev1.Pod
 	if err != nil {
 		return nil, err
 	}
-	merged := &corev1.PodList{}
-	for _, n := range nss {
-		part, err := c.podsIn(ctx, n, sel)
-		if err != nil {
-			return nil, err
-		}
-		merged.Items = append(merged.Items, part.Items...)
+	items, err := eachNamespace(nss, func(n string) (*corev1.PodList, error) {
+		return c.podsIn(ctx, n, sel)
+	}, func(l *corev1.PodList) []corev1.Pod { return l.Items })
+	if err != nil {
+		return nil, err
 	}
-	return merged, nil
+	return &corev1.PodList{Items: items}, nil
 }
 
 func (c *Client) podsIn(ctx context.Context, ns, sel string) (*corev1.PodList, error) {
@@ -549,15 +557,13 @@ func (c *Client) listEventsLocal(ctx context.Context, ns, fsel string) (*corev1.
 	if err != nil {
 		return nil, err
 	}
-	merged := &corev1.EventList{}
-	for _, n := range nss {
-		part, err := c.eventsIn(ctx, n, fsel)
-		if err != nil {
-			return nil, err
-		}
-		merged.Items = append(merged.Items, part.Items...)
+	items, err := eachNamespace(nss, func(n string) (*corev1.EventList, error) {
+		return c.eventsIn(ctx, n, fsel)
+	}, func(l *corev1.EventList) []corev1.Event { return l.Items })
+	if err != nil {
+		return nil, err
 	}
-	return merged, nil
+	return &corev1.EventList{Items: items}, nil
 }
 
 func (c *Client) eventsIn(ctx context.Context, ns, fsel string) (*corev1.EventList, error) {
@@ -586,9 +592,12 @@ func (c *Client) eventsIn(ctx context.Context, ns, fsel string) (*corev1.EventLi
 	return out, nil
 }
 
-const maxLogBytes = 256 << 10
-
-const truncatedLogNotice = "[gameplane-mcp: log output truncated to the newest 256 KiB]\n"
+// Package-local names for the limits shared with the break-glass reader
+// (internal/reader/limits.go).
+const (
+	maxLogBytes        = reader.MaxLogBytes
+	truncatedLogNotice = reader.TruncatedLogNotice
+)
 
 // keepNewestLog enforces the same 256 KiB newest-bytes bound as break-glass
 // mode, so a misbehaving API cannot flood the transcript.
@@ -607,14 +616,7 @@ func keepNewestLog(s string) string {
 // API. Without one, the operator and API system pods are readable by name;
 // any other pod needs a server.
 func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, tailLines int64, previous bool) (string, error) {
-	tail := tailLines
-	if tail <= 0 {
-		tail = defaultTailLines
-	}
-	if tail > maxTailLines {
-		tail = maxTailLines
-	}
-	tailStr := strconv.FormatInt(tail, 10)
+	tailStr := strconv.FormatInt(reader.ClampTailLines(tailLines), 10)
 
 	var logs string
 	if srv := reader.TargetFrom(ctx).Server; srv != "" {
@@ -631,8 +633,7 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 		if err := c.get(ctx, "/servers/"+url.PathEscape(srv)+"/logs/pod/tail", q, &logs); err != nil {
 			return "", err
 		}
-		logs = keepNewestLog(logs)
-		return logs, nil
+		return keepNewestLog(logs), nil
 	}
 
 	var path string
@@ -650,8 +651,7 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 	if err := c.get(ctx, path, q, &logs); err != nil {
 		return "", err
 	}
-	logs = keepNewestLog(logs)
-	return logs, nil
+	return keepNewestLog(logs), nil
 }
 
 var _ reader.Reader = (*Client)(nil)

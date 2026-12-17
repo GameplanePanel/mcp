@@ -27,11 +27,6 @@ import (
 // maxListEvents is the maximum number of events to include in list responses.
 const maxListEvents = 100
 
-// unavailableClustersPrefix starts the resource version the panel client sets
-// when some clusters could not be read (internal/panel/fanout.go). Truncation
-// keeps that notice so the warning is not lost.
-const unavailableClustersPrefix = "unavailable clusters: "
-
 // registeredToolNames lists every tool this server installs, in
 // registration order. main_test.go uses it to assert the read-only
 // invariant (no name/description implying a mutating verb) without needing
@@ -263,7 +258,7 @@ func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 	if len(out.Items) > maxListEvents {
 		out.Items = out.Items[:maxListEvents]
 		notice := fmt.Sprintf("truncated (showing newest %d of %d events)", maxListEvents, len(list.Items))
-		if strings.HasPrefix(list.ResourceVersion, unavailableClustersPrefix) {
+		if strings.HasPrefix(list.ResourceVersion, reader.UnavailableClustersPrefix) {
 			notice += "; " + list.ResourceVersion
 		}
 		out.ResourceVersion = notice

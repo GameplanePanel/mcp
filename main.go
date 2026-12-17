@@ -1,9 +1,9 @@
 // Command mcp-server is a strictly read-only Model Context Protocol (MCP)
 // server for Gameplane clusters: it lets an AI assistant read cluster state
-// (7 of Gameplane's 9 CRDs — not Cluster or NetworkCapture — plus Pods,
-// Events, pod logs) and propose fixes as plain text — SUGGESTED YAML or
-// kubectl commands for a human operator to review
-// and run. It never creates, updates, patches, deletes, or applies anything.
+// (7 of Gameplane's 12 CRDs; not Cluster, NetworkCapture, BackupExport,
+// DNSZone or DNSRecordSet; plus Pods, Events, pod logs) and propose fixes as
+// plain text — SUGGESTED YAML or kubectl commands for a human operator to
+// review and run. It never creates, updates, patches, deletes, or applies anything.
 //
 // That is a hard invariant, held by two layers:
 //  1. The handler boundary: every tool handler in this package (tools.go,
@@ -200,9 +200,9 @@ func newMCPServer(c reader.Reader) *mcp.Server {
 		Name:    "gameplane-mcp-server",
 		Version: Version,
 	}, &mcp.ServerOptions{
-		Instructions: "Strictly read-only access to a Gameplane cluster: list/get 7 of " +
-			"Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod " +
-			"logs, and get suggested fixes as text via propose_fix. No tool here ever " +
+		Instructions: "Strictly read-only access to a Gameplane cluster: list/get 7 " +
+			"Gameplane CRD kinds (GameServer, GameTemplate, Backup, BackupSchedule, " +
+			"Restore, Module, ModuleSource), Pods, Events, and pod logs, and get suggested fixes as text via propose_fix. No tool here ever " +
 			"creates, updates, patches, deletes, or applies anything. In per-user mode " +
 			"reads go through the Gameplane API as the token's user, across the clusters " +
 			"that user may read (pass cluster to pick one; list results are annotated " +

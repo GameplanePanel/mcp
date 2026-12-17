@@ -2,12 +2,12 @@
 
 > This repository is checked out as the `mcp-server/` submodule of [GameplanePanel/Gameplane](https://github.com/GameplanePanel/Gameplane). Paths such as `docs/`, `operator/`, `api/`, `charts/` and `web/` below refer to that repository.
 
-**Status:** pre-v1 (v0.5.0)  
+**Status:** pre-v1 (v0.6.3)  
 **Module / package:** `github.com/GameplanePanel/gameplane/mcp-server`
 
 ## Purpose
 
-Optional, strictly **read-only** Model Context Protocol (MCP) server that exposes Gameplane state to an AI assistant. It reads 7 of Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod logs, in per-user mode also panel data that exists only behind the Gameplane API (agent status, players, mods, log history, cluster and fleet views, backup destinations, DNS zones, audit log, roles, users), and returns suggested fixes as plain text (YAML and/or `kubectl` commands) for a human operator to review and apply. It runs in one of two modes:
+Optional, strictly **read-only** Model Context Protocol (MCP) server that exposes Gameplane state to an AI assistant. It reads 7 of Gameplane's 12 CRDs (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet), Pods, Events, and pod logs, in per-user mode also panel data that exists only behind the Gameplane API (agent status, players, mods, log history, cluster and fleet views, backup destinations, DNS zones, audit log, roles, users), and returns suggested fixes as plain text (YAML and/or `kubectl` commands) for a human operator to review and apply. It runs in one of two modes:
 
 - **Per-user** (`GAMEPLANE_PANEL_URL` set): reads through the Gameplane API as the owner of an MCP token, across the clusters that user may read. The process holds no Kubernetes credentials.
 - **Break-glass** (no panel URL): reads the local cluster directly with the process's Kubernetes credentials, optionally limited to a namespace allow-list. For administrators; works while the API is down.
@@ -19,7 +19,7 @@ It speaks MCP (JSON-RPC 2.0) over stdio, not a network port.
 
 1. **Expose read-only MCP tools** — 28 tools listed below (7 core tools in both modes, 21 panel-only tools in per-user mode), all List/Get-shaped or text-generating.
 2. **Guarantee read-only operation** — through layered enforcement (see Key Invariants).
-3. **Index 7 of Gameplane's 9 CRDs** — GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (not Cluster or NetworkCapture), by name and optional label selector.
+3. **Index 7 of Gameplane's 12 CRDs** — GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet), by name and optional label selector.
 4. **Expose core Kubernetes resources** — Pods, Events, and pod logs, scoped to namespace (or all namespaces in the selected scope).
 5. **Select the read scope per call** — an optional `cluster` argument (per-user mode) and `server` argument carried to the readers through `reader.Target` in the request context.
 6. **Generate fix suggestions** — the `propose_fix` tool matches symptoms against heuristic keyword rules and returns suggested diagnostics and remediation steps as plain text.
@@ -136,7 +136,7 @@ View rules (`internal/panel/views.go`):
 - The API's MCP token guard (`MCPTokenRoutes` in `api/internal/auth/mcptokens.go`) must allow each route; the Gameplane release that pins this version carries the matching list.
 
 **Artifact scope:**
-- **7 of Gameplane's 9 CRDs** (not Cluster or NetworkCapture): GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (4 namespaced, 3 cluster-scoped; verified against `CRDKinds` in `internal/kube/client.go`).
+- **7 of Gameplane's 12 CRDs** (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet): GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (4 namespaced, 3 cluster-scoped; verified against `CRDKinds` in `internal/kube/client.go`).
 - **Core resources**: `v1` Pods, Events, `pods/log` subresource.
 - **No write verbs**: no Create/Update/Patch/Delete/Apply anywhere.
 
@@ -145,6 +145,7 @@ View rules (`internal/panel/views.go`):
 - `Reader` interface: `ListCRD`, `GetCRD`, `ListPods`, `GetPod`, `ListEvents`, `PodLogs`. Implemented by `*kube.Client` and `*panel.Client`. Both satisfy it, checked by `var _` assertions and `TestReadersImplementInterface`.
 - `ViewReader` interface: `ReadView(ctx, view, pathArgs, query) (string, error)`. Implemented by `*panel.Client` only; the panel-only tools type-assert the `Reader` they hold to it.
 - `Target{Cluster, Server}` travels in the context (`WithTarget` / `TargetFrom`, unexported context key). Each tool handler sets it from its input before calling the reader.
+- `limits.go` holds what both readers share, so the two modes bound and label output the same way: the log tail default (200), cap (5000, `ClampTailLines`), the 256 KiB log bound and its truncation notice, and the `unavailable clusters: ` and `skipped namespaces: ` resource-version prefixes.
 
 ### Per-user API contract (`internal/panel`)
 
