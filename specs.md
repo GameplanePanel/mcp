@@ -163,7 +163,7 @@ View rules (`internal/panel/views.go`):
 
 ### Call deadline
 
-Every `tools/call` request runs under a 2-minute deadline (`toolCallTimeout`, receiving middleware `toolCallDeadline` in `main.go`). Single requests already have their own limits in per-user mode (30 s per API request, 10 s per cluster in a fan-out), but one call can chain many requests (one per namespace), and break-glass Kubernetes requests have no timeout of their own. When the deadline passes the call returns the context error as a tool error. Other MCP methods (`initialize`, `tools/list`, …) have no deadline.
+Every `tools/call` request runs under a 2-minute deadline (`toolCallTimeout`, receiving middleware `toolCallDeadline` in `main.go`). Single requests have their own limits: 30 s per API request in per-user mode, 30 s per Kubernetes request in break-glass mode (`kubeRequestTimeout`, set on the rest config, log reads included), and 10 s per cluster in a fan-out. One call can still chain many requests (one per namespace), hence the overall deadline. When the deadline passes the call returns the context error as a tool error. Other MCP methods (`initialize`, `tools/list`, …) have no deadline.
 
 `list_events` sorts events newest first and keeps at most 100. When it cuts the list, the resource version becomes `truncated (showing newest 100 of N events)`, followed by `; ` and any merged-list notice the reader set (`unavailable clusters: …` or `skipped namespaces: …`), so that warning is not lost.
 
@@ -272,7 +272,7 @@ The per-user client uses only the standard library (`net/http`, `crypto/tls`, `c
 - `internal/kube/client_test.go`, `log_tail_test.go` — break-glass client against fake clientsets; log tail helpers.
 - `internal/panel/client_test.go` — each reader method's path and query; bearer and session headers; GET only; 401/403/404 messages; token absent from errors; server event conversion; GameServer 403 fallback to `/users/me/servers`; `New` URL and token validation; log tail clamp and system-logs routing; server-required error.
 - `internal/panel/fanout_test.go` — two clusters merged and annotated; a 500 cluster listed as unavailable; a 403 cluster skipped silently; explicit `cluster` gives a single request with no `/clusters` call.
-- `internal/panel/deadline_test.go` — a cancelled fan-out returns the context error; `previous=true` on a system pod is refused with no request.
+- `internal/panel/deadline_test.go` — a cancelled fan-out returns the context error; `previous=true` on a system pod is refused with no request; on a game pod without `server` it still gets the server-required error.
 - `deadline_test.go` — the call deadline applies to `tools/call` only; event truncation keeps a `skipped namespaces` notice.
 - `internal/panel/source_test.go` — source-level GET-only tripwire.
 - `internal/panel/views_test.go` — pinned view table; excluded route fragments; `ReadView` path, query, cluster, pretty JSON, raw text, API errors; argument validation sends no request.

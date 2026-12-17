@@ -640,12 +640,6 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 		return keepNewestLog(logs), nil
 	}
 
-	// The system-logs routes read only the current container, so a request
-	// for the previous (crashed) instance is refused instead of answered
-	// with the current log as if it were the crashed one.
-	if previous {
-		return "", errSystemPreviousLogs
-	}
 	var path string
 	switch {
 	case strings.HasPrefix(pod, "gameplane-api"):
@@ -654,6 +648,12 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 		path = "/admin/system-logs/operator"
 	default:
 		return "", errors.New("server is required to read game server logs in per-user mode")
+	}
+	// The system-logs routes read only the current container, so a request
+	// for the previous (crashed) instance is refused instead of answered
+	// with the current log as if it were the crashed one.
+	if previous {
+		return "", errSystemPreviousLogs
 	}
 	q := url.Values{}
 	q.Set("pod", pod)

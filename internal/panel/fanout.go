@@ -54,8 +54,13 @@ func fanOut[T any](ctx context.Context, c *Client, fn func(context.Context) (T, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				errs[i] = ctx.Err()
+				return
+			}
 
 			cctx, cancel := context.WithTimeout(ctx, defaultPerCluster)
 			defer cancel()

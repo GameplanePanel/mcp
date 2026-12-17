@@ -43,3 +43,13 @@ func TestPodLogsRefusesPreviousForSystemPods(t *testing.T) {
 		t.Errorf("want no request, got %d", len(reqs))
 	}
 }
+
+// A game server pod without a server target still gets the "server is
+// required" error when previous=true, not the system-pod one.
+func TestPodLogsPreviousOnGamePodNeedsServer(t *testing.T) {
+	c, _ := newTestClient(t, map[string]handlerFunc{})
+	_, err := c.PodLogs(clusterCtx("prod"), "games", "mc-0", "", 0, true)
+	if err == nil || errors.Is(err, errSystemPreviousLogs) {
+		t.Fatalf("PodLogs(mc-0, previous) error = %v, want the server-required error", err)
+	}
+}
