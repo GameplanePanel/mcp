@@ -46,7 +46,8 @@ mcp-server/
 ├── panel_invariants_test.go  # Panel client invariant tripwire; both clients satisfy reader.Reader
 ├── panel_tools_test.go       # Panel-only tools: route per tool, argument errors, break-glass refusal
 ├── internal/reader/
-│   └── reader.go             # Reader interface (six read methods); ViewReader (ReadView); Target and WithTarget/TargetFrom context helpers
+│   ├── reader.go             # Reader interface (six read methods); ViewReader (ReadView); Target and WithTarget/TargetFrom context helpers
+│   └── limits.go             # Limits and notice prefixes shared by both readers; ClampTailLines
 ├── internal/kube/
 │   ├── client.go             # Break-glass Client; namespace allow-list (WithNamespaces, ParseNamespaces); List/Get methods; CRDKinds registry
 │   ├── allowlist_test.go     # Allow-list and cluster-rejection tests (fake clientsets)
