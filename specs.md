@@ -54,7 +54,11 @@ mcp-server/
 │   ├── allowlist_test.go     # Allow-list and cluster-rejection tests (fake clientsets)
 │   └── client_test.go        # Fake client tests
 ├── internal/panel/
-│   ├── client.go             # Per-user Client; New; single GET request helper (get); kind→path table; per-kind reads
+│   ├── client.go             # Per-user Client; New; single GET request helper (get); APIError
+│   ├── crd.go                # Kind→path table; CRD list (per namespace, GameServer fallback) and get
+│   ├── pods.go               # Pod list and get
+│   ├── events.go             # Event list; /servers/{name}/events row conversion
+│   ├── logs.go               # Pod logs (server route, system-logs routes); 256 KiB newest-bytes bound
 │   ├── fanout.go             # Cross-cluster fan-out for list calls; cluster annotation; unavailable-cluster notice
 │   ├── views.go              # Fixed view table (name → GET route + allowed query keys); ReadView; argument validation
 │   ├── client_test.go        # httptest-based path, header, error and conversion tests
@@ -211,7 +215,7 @@ The read-only guarantee rests on layered enforcement: the handler boundary (meth
 
 ### 4. Per-user read rules
 
-**Source**: `mcp-server/internal/panel/client.go`, `mcp-server/internal/panel/fanout.go`.
+**Source**: `mcp-server/internal/panel/` (`client.go`, `crd.go`, `pods.go`, `events.go`, `logs.go`, `fanout.go`).
 
 - Cross-cluster fan-out (`ListCRD`, `ListPods`, `ListEvents` with no `cluster` target): `/clusters` lists the clusters, and the same list runs for each at most 4 at a time, with a 10-second timeout per cluster. Items are annotated `gameplane.local/cluster`. A cluster that returns 403 or 404 is skipped silently. Any other failure marks the cluster unavailable, and the merged list's resource version reads `unavailable clusters: <ids>`. An error from `/clusters` itself is returned, and so is the call's own context error when the call is cancelled or reaches its deadline before every cluster answers (not an empty list marking every cluster unavailable).
 - Gets and logs never fan out. They use the selected cluster, or the local one when none is named.
