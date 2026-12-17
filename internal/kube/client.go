@@ -278,6 +278,14 @@ func (c *Client) resourceInterface(k CRDKind, namespace string) dynamic.Resource
 	return ri
 }
 
+// listOpts asks for at most one item more than the list tools show, so a
+// huge namespace is not read whole only to be cut to reader.MaxListItems.
+// Events are not limited this way: list_events keeps the newest, and the API
+// server pages in key order, not by time.
+func listOpts(labelSelector string) metav1.ListOptions {
+	return metav1.ListOptions{LabelSelector: labelSelector, Limit: reader.MaxListItems + 1}
+}
+
 // knownKindsList names every exposed kind, sorted, for error messages.
 func knownKindsList() string {
 	return strings.Join(slices.Sorted(maps.Keys(CRDKinds)), ", ")
@@ -303,7 +311,7 @@ func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector str
 			return c.listCRDAcross(ctx, kind, k, labelSelector)
 		}
 	}
-	list, err := c.resourceInterface(k, namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	list, err := c.resourceInterface(k, namespace).List(ctx, listOpts(labelSelector))
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", kind, err)
 	}
@@ -317,7 +325,7 @@ func (c *Client) listCRDAcross(ctx context.Context, kind string, k CRDKind, labe
 	merged := &unstructured.UnstructuredList{}
 	merged.SetGroupVersionKind(gameplaneGroupVersion.WithKind(kind + "List"))
 	skipped, err := listAcross(c.namespaces, kind, func(ns string) (*unstructured.UnstructuredList, error) {
-		return c.dynamic.Resource(k.GVR).Namespace(ns).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+		return c.dynamic.Resource(k.GVR).Namespace(ns).List(ctx, listOpts(labelSelector))
 	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items }, &merged.Items)
 	if err != nil {
 		return nil, err
@@ -366,7 +374,7 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 	if namespace == "" && len(c.namespaces) > 0 {
 		merged := &corev1.PodList{}
 		skipped, err := listAcross(c.namespaces, "pods", func(ns string) (*corev1.PodList, error) {
-			return c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+			return c.typed.CoreV1().Pods(ns).List(ctx, listOpts(labelSelector))
 		}, func(l *corev1.PodList) []corev1.Pod { return l.Items }, &merged.Items)
 		if err != nil {
 			return nil, err
@@ -376,7 +384,7 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 		}
 		return merged, nil
 	}
-	list, err := c.typed.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	list, err := c.typed.CoreV1().Pods(namespace).List(ctx, listOpts(labelSelector))
 	if err != nil {
 		return nil, fmt.Errorf("list pods in %q: %w", namespace, err)
 	}

@@ -345,13 +345,17 @@ func (c *Client) listCRDLocal(ctx context.Context, k kindInfo, ns, sel string) (
 		}
 		return nil, err
 	}
-	items, err := eachNamespace(nss, func(n string) (*unstructured.UnstructuredList, error) {
+	items, rv, err := eachNamespace(nss, func(n string) (*unstructured.UnstructuredList, error) {
 		return c.listCRDIn(ctx, k, n, sel)
 	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items })
 	if err != nil {
 		return nil, err
 	}
-	return unstructuredList(k.kind, items), nil
+	list := unstructuredList(k.kind, items)
+	if rv != "" {
+		list.SetResourceVersion(rv)
+	}
+	return list, nil
 }
 
 // listCRDIn lists kind in one namespace (or unscoped for cluster-scoped kinds).
@@ -376,17 +380,28 @@ func (c *Client) listCRDIn(ctx context.Context, k kindInfo, ns, sel string) (*un
 }
 
 // eachNamespace lists each namespace in order and concatenates the items.
-// The first error stops the loop and is returned.
-func eachNamespace[L any, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, error) {
+// A namespace that answers 403 or 404 is skipped, as break-glass mode skips
+// one it may not read, and the returned resource version names the skipped
+// ones ("" when none was). Any other error stops the loop and is returned.
+func eachNamespace[L any, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, string, error) {
 	var out []I
+	var skipped []string
 	for _, n := range namespaces {
 		l, err := list(n)
 		if err != nil {
-			return nil, err
+			if isSkippedStatus(err) {
+				skipped = append(skipped, n)
+				continue
+			}
+			return nil, "", err
 		}
 		out = append(out, items(l)...)
 	}
-	return out, nil
+	rv := ""
+	if len(skipped) > 0 {
+		rv = reader.SkippedNamespacesPrefix + strings.Join(skipped, ", ")
+	}
+	return out, rv, nil
 }
 
 // ownServers reads /users/me/servers and keeps only the items in ns when ns
@@ -464,13 +479,15 @@ func (c *Client) listPodsLocal(ctx context.Context, ns, sel string) (*corev1.Pod
 	if err != nil {
 		return nil, err
 	}
-	items, err := eachNamespace(nss, func(n string) (*corev1.PodList, error) {
+	items, rv, err := eachNamespace(nss, func(n string) (*corev1.PodList, error) {
 		return c.podsIn(ctx, n, sel)
 	}, func(l *corev1.PodList) []corev1.Pod { return l.Items })
 	if err != nil {
 		return nil, err
 	}
-	return &corev1.PodList{Items: items}, nil
+	list := &corev1.PodList{Items: items}
+	list.ResourceVersion = rv
+	return list, nil
 }
 
 func (c *Client) podsIn(ctx context.Context, ns, sel string) (*corev1.PodList, error) {
@@ -557,13 +574,15 @@ func (c *Client) listEventsLocal(ctx context.Context, ns, fsel string) (*corev1.
 	if err != nil {
 		return nil, err
 	}
-	items, err := eachNamespace(nss, func(n string) (*corev1.EventList, error) {
+	items, rv, err := eachNamespace(nss, func(n string) (*corev1.EventList, error) {
 		return c.eventsIn(ctx, n, fsel)
 	}, func(l *corev1.EventList) []corev1.Event { return l.Items })
 	if err != nil {
 		return nil, err
 	}
-	return &corev1.EventList{Items: items}, nil
+	list := &corev1.EventList{Items: items}
+	list.ResourceVersion = rv
+	return list, nil
 }
 
 func (c *Client) eventsIn(ctx context.Context, ns, fsel string) (*corev1.EventList, error) {
