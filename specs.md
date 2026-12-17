@@ -95,7 +95,7 @@ From `tools.go` `registeredToolNames` (the 7 core tools below, then `panelToolNa
 | `get_pod_logs` | `namespace`, `pod`, optional `container`, optional `tailLines` (capped 5000), optional `previous`, optional `cluster`, optional `server` | Log text (up to 256 KiB of the newest bytes; when truncated, prefixed with a notice) |
 | `propose_fix` | Optional `kind`/`namespace`/`name`, optional `cluster`, required `symptom` (free text) | Suggested diagnostics + fix text (never applies anything) |
 
-`list_pods` and `list_gameplane_resources` return at most 500 items (`reader.MaxListItems`). Past that the list is cut and its resource version reads `truncated (showing the first 500 of N items read; narrow with namespace or labelSelector)`, followed by `; ` and any merged-list notice. Break-glass mode asks the API server for at most 501 items per request (`Limit`), so N is what was read, not the server's total. `list_events` is not limited this way: it keeps the newest 100 (see Call deadline).
+`list_pods` and `list_gameplane_resources` return at most 500 items (`reader.MaxListItems`). Past that the list is cut and its resource version reads `truncated (showing the first 500 of N items read; narrow with cluster, namespace or labelSelector)`, followed by `; ` and any merged-list notice. Break-glass mode asks the API server for at most 501 items per request (`Limit`), so N is what was read, not the server's total; the cut list carries no `continue` token. With an allow-list it stops listing further namespaces once more than 500 items are read. `list_events` is not limited this way: it keeps the newest 100 (see Call deadline).
 
 **Scope arguments** (all optional, carried to the reader as `reader.Target`):
 
@@ -150,7 +150,7 @@ View rules (`internal/panel/views.go`):
 - `Reader` interface: `ListCRD`, `GetCRD`, `ListPods`, `GetPod`, `ListEvents`, `PodLogs`. Implemented by `*kube.Client` and `*panel.Client`. Both satisfy it, checked by `var _` assertions and `TestReadersImplementInterface`.
 - `ViewReader` interface: `ReadView(ctx, view, pathArgs, query) (string, error)`. Implemented by `*panel.Client` only; the panel-only tools type-assert the `Reader` they hold to it.
 - `Target{Cluster, Server}` travels in the context (`WithTarget` / `TargetFrom`, unexported context key). Each tool handler sets it from its input before calling the reader.
-- `limits.go` holds what both readers share, so the two modes bound and label output the same way: the log tail default (200), cap (5000, `ClampTailLines`), the 256 KiB log bound and its truncation notice, and the 500-item list cap, and the `unavailable clusters: ` and `skipped namespaces: ` resource-version prefixes (`IsListNotice`).
+- `limits.go` holds what both readers share, so the two modes bound and label output the same way: the log tail default (200), cap (5000, `ClampTailLines`), the 256 KiB log bound and its truncation notice, the 500-item list cap, and the `unavailable clusters: ` and `skipped namespaces: ` resource-version prefixes (`IsListNotice`).
 
 ### Per-user API contract (`internal/panel`)
 
@@ -275,9 +275,9 @@ The per-user client uses only the standard library (`net/http`, `crypto/tls`, `c
 - `internal/panel/client_test.go` — each reader method's path and query; bearer and session headers; GET only; 401/403/404 messages; token absent from errors; server event conversion; GameServer 403 fallback to `/users/me/servers`; `New` URL and token validation; log tail clamp and system-logs routing; server-required error.
 - `internal/panel/fanout_test.go` — two clusters merged and annotated; a 500 cluster listed as unavailable; a 403 cluster skipped silently; explicit `cluster` gives a single request with no `/clusters` call.
 - `internal/panel/deadline_test.go` — a cancelled fan-out returns the context error; `previous=true` on a system pod is refused with no request; on a game pod without `server` it still gets the server-required error.
-- `list_cap_test.go` — `list_pods` and `list_gameplane_resources` cut at 500 items with the notice; smaller lists unchanged.
+- `list_cap_test.go` — `list_pods` and `list_gameplane_resources` cut at 500 items with the notice (a merged-list notice kept, a real resource version replaced); smaller lists unchanged.
 - `internal/panel/skip_namespace_test.go` — a forbidden namespace is skipped and named, per cluster in a fan-out.
-- `internal/kube/list_limit_test.go` — pod lists send `Limit` 501; event lists send none.
+- `internal/kube/list_limit_test.go` — pod and CRD lists send `Limit` 501; event lists send none.
 - `deadline_test.go` — the call deadline applies to `tools/call` only; event truncation keeps a `skipped namespaces` notice.
 - `internal/panel/source_test.go` — source-level GET-only tripwire.
 - `internal/panel/views_test.go` — pinned view table; excluded route fragments; `ReadView` path, query, cluster, pretty JSON, raw text, API errors; argument validation sends no request.

@@ -87,7 +87,7 @@ func TestListToolsCapItems(t *testing.T) {
 		if n != reader.MaxListItems {
 			t.Errorf("%s: %d items, want %d", name, n, reader.MaxListItems)
 		}
-		if !strings.HasPrefix(rv, "truncated (showing the first 500 of 507 items read") || !strings.HasSuffix(rv, "; skipped namespaces: locked") {
+		if !strings.HasPrefix(rv, "truncated (showing the first 500 of 507 items read; narrow with cluster") || !strings.HasSuffix(rv, "; skipped namespaces: locked") {
 			t.Errorf("%s: resource version = %q", name, rv)
 		}
 	}
@@ -101,5 +101,18 @@ func TestListToolsUnderCapUnchanged(t *testing.T) {
 	}
 	if n, rv := listResult(t, res); n != 3 || rv != "123" {
 		t.Errorf("got %d items, resource version %q; want 3 and 123", n, rv)
+	}
+}
+
+// A real resource version on an over-cap list is replaced, not appended.
+func TestListToolsCapDropsRealResourceVersion(t *testing.T) {
+	rd := bigReader{n: reader.MaxListItems + 1, rv: "123"}
+	res, _, err := listPodsHandler(rd)(context.Background(), nil, listPodsInput{})
+	if err != nil {
+		t.Fatalf("list_pods: %v", err)
+	}
+	_, rv := listResult(t, res)
+	if want := "truncated (showing the first 500 of 501 items read; narrow with cluster, namespace or labelSelector)"; rv != want {
+		t.Errorf("resource version = %q, want %q", rv, want)
 	}
 }

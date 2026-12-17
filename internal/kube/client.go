@@ -243,7 +243,9 @@ func skippedNote(skipped []string) string {
 
 // listAcross calls list for each allow-listed namespace, in order, and
 // appends the items to merged. Namespaces that are absent or forbidden are
-// skipped; it returns their names. what names the resource in errors.
+// skipped; it returns their names. what names the resource in errors. It
+// stops once more than reader.MaxListItems items are merged, since the list
+// tools show no more than that.
 func listAcross[L any, I any](namespaces []string, what string, list func(ns string) (L, error), items func(L) []I, merged *[]I) ([]string, error) {
 	var skipped []string
 	for _, ns := range namespaces {
@@ -256,6 +258,9 @@ func listAcross[L any, I any](namespaces []string, what string, list func(ns str
 			return nil, fmt.Errorf("list %s in %q: %w", what, ns, err)
 		}
 		*merged = append(*merged, items(l)...)
+		if len(*merged) > reader.MaxListItems {
+			break // the list tools cut it here anyway
+		}
 	}
 	return skipped, nil
 }

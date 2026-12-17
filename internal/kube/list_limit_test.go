@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -34,5 +35,25 @@ func TestListLimitsPodsButNotEvents(t *testing.T) {
 	}
 	if got := limits["events"]; got != 0 {
 		t.Errorf("events limit = %d, want 0", got)
+	}
+}
+
+// CRD lists send the same limit through the dynamic client.
+func TestListCRDSendsLimit(t *testing.T) {
+	c := &Client{Scheme: NewScheme()}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(c.Scheme, gvrToListKindMap())
+	var limit int64
+	dyn.PrependReactor("list", "gameservers", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if la, ok := a.(k8stesting.ListActionImpl); ok {
+			limit = la.GetListOptions().Limit
+		}
+		return false, nil, nil
+	})
+	c.dynamic = dyn
+	if _, err := c.ListCRD(context.Background(), "GameServer", "games", ""); err != nil {
+		t.Fatalf("ListCRD: %v", err)
+	}
+	if want := int64(reader.MaxListItems + 1); limit != want {
+		t.Errorf("limit = %d, want %d", limit, want)
 	}
 }

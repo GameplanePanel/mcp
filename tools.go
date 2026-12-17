@@ -125,6 +125,9 @@ func listResourcesHandler(c reader.Reader) mcp.ToolHandlerFor[listResourcesInput
 		if n := len(list.Items); n > reader.MaxListItems {
 			list.Items = list.Items[:reader.MaxListItems]
 			list.SetResourceVersion(truncatedListNotice(n, list.GetResourceVersion()))
+			// A paging token from a break-glass List is of no use to the caller.
+			list.SetContinue("")
+			list.SetRemainingItemCount(nil)
 		}
 		return renderJSON(in.Kind+" list", list)
 	}
@@ -134,7 +137,7 @@ func listResourcesHandler(c reader.Reader) mcp.ToolHandlerFor[listResourcesInput
 // reader.MaxListItems. n is the number of items read (with break-glass paging
 // the server may hold more); a reader's merged-list notice in rv is kept.
 func truncatedListNotice(n int, rv string) string {
-	notice := fmt.Sprintf("truncated (showing the first %d of %d items read; narrow with namespace or labelSelector)", reader.MaxListItems, n)
+	notice := fmt.Sprintf("truncated (showing the first %d of %d items read; narrow with cluster, namespace or labelSelector)", reader.MaxListItems, n)
 	if reader.IsListNotice(rv) {
 		notice += "; " + rv
 	}
@@ -180,6 +183,8 @@ func listPodsHandler(c reader.Reader) mcp.ToolHandlerFor[listPodsInput, any] {
 		if n := len(list.Items); n > reader.MaxListItems {
 			list.Items = list.Items[:reader.MaxListItems]
 			list.ResourceVersion = truncatedListNotice(n, list.ResourceVersion)
+			list.Continue = ""
+			list.RemainingItemCount = nil
 		}
 		return renderJSON("pod list", list)
 	}
