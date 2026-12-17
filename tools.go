@@ -243,7 +243,8 @@ func filterEventsByLabel(list *corev1.EventList, selector string) (*corev1.Event
 // bounds the list to maxListEvents. If the list is truncated, it mutates
 // the list metadata to include a truncation notice in the resourceVersion
 // field, since MCP text responses don't have a structured place for metadata.
-// An existing unavailable-clusters notice is kept after the truncation notice.
+// An existing unavailable-clusters or skipped-namespaces notice is kept after
+// the truncation notice.
 // Returns a DeepCopy to avoid mutating the input.
 func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 	out := list.DeepCopy()
@@ -258,13 +259,21 @@ func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 	if len(out.Items) > maxListEvents {
 		out.Items = out.Items[:maxListEvents]
 		notice := fmt.Sprintf("truncated (showing newest %d of %d events)", maxListEvents, len(list.Items))
-		if strings.HasPrefix(list.ResourceVersion, reader.UnavailableClustersPrefix) {
+		if isListNotice(list.ResourceVersion) {
 			notice += "; " + list.ResourceVersion
 		}
 		out.ResourceVersion = notice
 	}
 
 	return out
+}
+
+// isListNotice reports whether rv is a notice a reader set on a merged list
+// (unavailable clusters, skipped namespaces) rather than a real resource
+// version.
+func isListNotice(rv string) bool {
+	return strings.HasPrefix(rv, reader.UnavailableClustersPrefix) ||
+		strings.HasPrefix(rv, reader.SkippedNamespacesPrefix)
 }
 
 // eventTime returns the most meaningful timestamp for an event.

@@ -77,6 +77,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -213,6 +214,29 @@ func newMCPServer(c reader.Reader) *mcp.Server {
 			"cluster's Gameplane namespaces only, and the panel-only tools answer " +
 			"\"per-user mode only\".",
 	})
+	server.AddReceivingMiddleware(toolCallDeadline(toolCallTimeout))
 	registerTools(server, c)
 	return server
+}
+
+// toolCallTimeout bounds one tool call end to end. Single requests already
+// time out (30 s per API request in per-user mode, 10 s per cluster in a
+// fan-out), but a call can chain many of them (one per namespace), and
+// break-glass Kubernetes requests have no timeout of their own: without
+// this a stalled API server would hold the session forever.
+const toolCallTimeout = 2 * time.Minute
+
+// toolCallDeadline returns middleware that gives every tools/call request a
+// deadline of d. Other methods (initialize, tools/list, ...) are untouched.
+func toolCallDeadline(d time.Duration) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method != "tools/call" {
+				return next(ctx, method, req)
+			}
+			ctx, cancel := context.WithTimeout(ctx, d)
+			defer cancel()
+			return next(ctx, method, req)
+		}
+	}
 }

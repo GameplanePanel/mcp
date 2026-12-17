@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,7 +22,8 @@ type clusterResult[T any] struct {
 // fanOut runs fn once per registered cluster, at most defaultFanout at a time, each
 // under its own defaultPerCluster timeout. It returns the successful results and the
 // IDs of clusters that failed for any reason other than 403 or 404; those two
-// are skipped silently. An error from /clusters itself is returned.
+// are skipped silently. An error from /clusters itself is returned, and so is
+// the parent context's error when it ends before every cluster answers.
 func fanOut[T any](ctx context.Context, c *Client, fn func(context.Context) (T, error)) ([]clusterResult[T], []string, error) {
 	var reg struct {
 		Items []struct {
@@ -64,6 +66,12 @@ func fanOut[T any](ctx context.Context, c *Client, fn func(context.Context) (T, 
 		}()
 	}
 	wg.Wait()
+	// A cancelled or expired call is not a set of unavailable clusters: every
+	// cluster would fail and the caller would get an empty list that looks
+	// complete apart from the notice.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("read across clusters: %w", err)
+	}
 
 	var ok []clusterResult[T]
 	var unavailable []string

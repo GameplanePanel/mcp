@@ -45,6 +45,7 @@ mcp-server/
 ├── main_test.go              # Tool-set registration tests; kube client invariant tripwire
 ├── panel_invariants_test.go  # Panel client invariant tripwire; both clients satisfy reader.Reader
 ├── panel_tools_test.go       # Panel-only tools: route per tool, argument errors, break-glass refusal
+├── deadline_test.go          # Tool-call deadline middleware; event truncation notices
 ├── internal/reader/
 │   ├── reader.go             # Reader interface (six read methods); ViewReader (ReadView); Target and WithTarget/TargetFrom context helpers
 │   └── limits.go             # Limits and notice prefixes shared by both readers; ClampTailLines
@@ -58,6 +59,7 @@ mcp-server/
 │   ├── views.go              # Fixed view table (name → GET route + allowed query keys); ReadView; argument validation
 │   ├── client_test.go        # httptest-based path, header, error and conversion tests
 │   ├── fanout_test.go        # Fan-out merge, unavailable and skipped-cluster tests
+│   ├── deadline_test.go      # Cancelled fan-out error; previous logs refused for system pods
 │   ├── views_test.go         # Pinned view table, excluded routes, ReadView path/query/validation
 │   └── source_test.go        # Source tripwire: GET-only HTTP usage in the package
 ├── go.mod                    # Dependencies
@@ -98,7 +100,7 @@ From `tools.go` `registeredToolNames` (the 7 core tools below, then `panelToolNa
 - `cluster` — a registered cluster ID. Per-user mode only. Break-glass mode rejects any non-empty value with `errClusterNotAvailable`. Empty: list calls fan out across every cluster the user may read, each item annotated `gameplane.local/cluster`; get calls and log reads use the local cluster.
 - `server` — a GameServer name. Accepted by `list_pods`, `list_events` and `get_pod_logs`. Per-user mode uses it to route pod, event and log reads through `/servers/{name}/…`. Break-glass mode ignores it. In per-user mode `get_pod_logs` requires it for game server pods.
 
-Pod logs read the complete finite Kubernetes tail response while retaining only a 256 KiB rolling buffer. Long lines can make the requested tail exceed 4 MiB; the returned suffix still includes the actual final bytes. Request cancellation and stream read failures return errors instead of presenting partial output as the newest logs. In per-user mode, logs come from the API's server-log route (`/servers/{name}/logs/pod/tail`), or from `/admin/system-logs/{api|operator}` for the Gameplane API and operator pods. Tail length is clamped: 0 becomes 200, values above 5000 become 5000.
+Pod logs read the complete finite Kubernetes tail response while retaining only a 256 KiB rolling buffer. Long lines can make the requested tail exceed 4 MiB; the returned suffix still includes the actual final bytes. Request cancellation and stream read failures return errors instead of presenting partial output as the newest logs. In per-user mode, logs come from the API's server-log route (`/servers/{name}/logs/pod/tail`), or from `/admin/system-logs/{api|operator}` for the Gameplane API and operator pods. Those system-logs routes serve only the current container, so `previous=true` for an API or operator pod is refused in per-user mode (no request is sent) rather than answered with the current log. Tail length is clamped: 0 becomes 200, values above 5000 become 5000.
 
 ### Panel-only tools (21, per-user mode)
 
@@ -159,6 +161,12 @@ View rules (`internal/panel/views.go`):
 - Redirects are not followed. The client's `CheckRedirect` returns `http.ErrUseLastResponse`, so a 3xx comes back as an `*APIError`. The API never redirects these GETs, and following one could resend the bearer token to another scheme or path.
 - Per-user pod logs are capped client-side to the newest 256 KiB, with the same truncation notice as break-glass mode, even when the API returns more.
 
+### Call deadline
+
+Every `tools/call` request runs under a 2-minute deadline (`toolCallTimeout`, receiving middleware `toolCallDeadline` in `main.go`). Single requests already have their own limits in per-user mode (30 s per API request, 10 s per cluster in a fan-out), but one call can chain many requests (one per namespace), and break-glass Kubernetes requests have no timeout of their own. When the deadline passes the call returns the context error as a tool error. Other MCP methods (`initialize`, `tools/list`, …) have no deadline.
+
+`list_events` sorts events newest first and keeps at most 100. When it cuts the list, the resource version becomes `truncated (showing newest 100 of N events)`, followed by `; ` and any merged-list notice the reader set (`unavailable clusters: …` or `skipped namespaces: …`), so that warning is not lost.
+
 ### Transport
 
 **MCP over stdio only**. The server uses `mcp.StdioTransport` and never opens a listening socket. The per-user client makes outbound HTTPS requests only. A client connects by spawning the process with stdin/stdout/stderr piped to the MCP JSON-RPC stream.
@@ -203,7 +211,7 @@ The read-only guarantee rests on layered enforcement: the handler boundary (meth
 
 **Source**: `mcp-server/internal/panel/client.go`, `mcp-server/internal/panel/fanout.go`.
 
-- Cross-cluster fan-out (`ListCRD`, `ListPods`, `ListEvents` with no `cluster` target): `/clusters` lists the clusters, and the same list runs for each at most 4 at a time, with a 10-second timeout per cluster. Items are annotated `gameplane.local/cluster`. A cluster that returns 403 or 404 is skipped silently. Any other failure marks the cluster unavailable, and the merged list's resource version reads `unavailable clusters: <ids>`. An error from `/clusters` itself is returned.
+- Cross-cluster fan-out (`ListCRD`, `ListPods`, `ListEvents` with no `cluster` target): `/clusters` lists the clusters, and the same list runs for each at most 4 at a time, with a 10-second timeout per cluster. Items are annotated `gameplane.local/cluster`. A cluster that returns 403 or 404 is skipped silently. Any other failure marks the cluster unavailable, and the merged list's resource version reads `unavailable clusters: <ids>`. An error from `/clusters` itself is returned, and so is the call's own context error when the call is cancelled or reaches its deadline before every cluster answers (not an empty list marking every cluster unavailable).
 - Gets and logs never fan out. They use the selected cluster, or the local one when none is named.
 - With an explicit `cluster`, a list is one request, with no `/clusters` call.
 
@@ -264,6 +272,8 @@ The per-user client uses only the standard library (`net/http`, `crypto/tls`, `c
 - `internal/kube/client_test.go`, `log_tail_test.go` — break-glass client against fake clientsets; log tail helpers.
 - `internal/panel/client_test.go` — each reader method's path and query; bearer and session headers; GET only; 401/403/404 messages; token absent from errors; server event conversion; GameServer 403 fallback to `/users/me/servers`; `New` URL and token validation; log tail clamp and system-logs routing; server-required error.
 - `internal/panel/fanout_test.go` — two clusters merged and annotated; a 500 cluster listed as unavailable; a 403 cluster skipped silently; explicit `cluster` gives a single request with no `/clusters` call.
+- `internal/panel/deadline_test.go` — a cancelled fan-out returns the context error; `previous=true` on a system pod is refused with no request.
+- `deadline_test.go` — the call deadline applies to `tools/call` only; event truncation keeps a `skipped namespaces` notice.
 - `internal/panel/source_test.go` — source-level GET-only tripwire.
 - `internal/panel/views_test.go` — pinned view table; excluded route fragments; `ReadView` path, query, cluster, pretty JSON, raw text, API errors; argument validation sends no request.
 - `panel_tools_test.go` — every panel-only tool against a fake API (GET, path, query); argument errors as tool errors with no request; every panel-only tool refuses in break-glass mode.

@@ -612,6 +612,10 @@ func keepNewestLog(s string) string {
 	return truncatedLogNotice + s[cut:]
 }
 
+// errSystemPreviousLogs is returned for previous=true on an operator or API
+// pod: the API's system-logs routes serve only the current container.
+var errSystemPreviousLogs = errors.New("previous logs of the Gameplane API and operator pods are not available in per-user mode; use break-glass mode or kubectl logs --previous")
+
 // PodLogs reads pod logs. A server target reads that server's pod through the
 // API. Without one, the operator and API system pods are readable by name;
 // any other pod needs a server.
@@ -636,6 +640,12 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 		return keepNewestLog(logs), nil
 	}
 
+	// The system-logs routes read only the current container, so a request
+	// for the previous (crashed) instance is refused instead of answered
+	// with the current log as if it were the crashed one.
+	if previous {
+		return "", errSystemPreviousLogs
+	}
 	var path string
 	switch {
 	case strings.HasPrefix(pod, "gameplane-api"):
