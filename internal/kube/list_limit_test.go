@@ -2,8 +2,12 @@ package kube
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
@@ -55,5 +59,37 @@ func TestListCRDSendsLimit(t *testing.T) {
 	}
 	if want := int64(reader.MaxListItems + 1); limit != want {
 		t.Errorf("limit = %d, want %d", limit, want)
+	}
+}
+
+// Break-glass list_events with an allow-list must read every namespace: the
+// newest event may sit in a later namespace than 501 older ones.
+func TestListEventsAcrossReadsEveryNamespace(t *testing.T) {
+	old := time.Now().Add(-time.Hour)
+	var objs []runtime.Object
+	for i := range reader.MaxListItems + 1 {
+		objs = append(objs, &corev1.Event{
+			ObjectMeta:    metav1.ObjectMeta{Name: fmt.Sprintf("old%d", i), Namespace: "a"},
+			LastTimestamp: metav1.NewTime(old),
+		})
+	}
+	objs = append(objs, &corev1.Event{
+		ObjectMeta:    metav1.ObjectMeta{Name: "newest", Namespace: "b"},
+		LastTimestamp: metav1.NewTime(time.Now()),
+	})
+	c := (&Client{typed: k8sfake.NewSimpleClientset(objs...), Scheme: NewScheme()}).WithNamespaces([]string{"a", "b"})
+	list, err := c.ListEvents(context.Background(), "", "")
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if got, want := len(list.Items), reader.MaxListItems+2; got != want {
+		t.Fatalf("got %d events, want %d", got, want)
+	}
+	found := false
+	for _, ev := range list.Items {
+		found = found || ev.Name == "newest"
+	}
+	if !found {
+		t.Error("the newest event, in namespace b, is missing")
 	}
 }

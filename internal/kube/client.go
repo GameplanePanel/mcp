@@ -243,10 +243,12 @@ func skippedNote(skipped []string) string {
 
 // listAcross calls list for each allow-listed namespace, in order, and
 // appends the items to merged. Namespaces that are absent or forbidden are
-// skipped; it returns their names. what names the resource in errors. It
-// stops once more than reader.MaxListItems items are merged, since the list
-// tools show no more than that.
-func listAcross[L any, I any](namespaces []string, what string, list func(ns string) (L, error), items func(L) []I, merged *[]I) ([]string, error) {
+// skipped; it returns their names. what names the resource in errors. With
+// stopAfter > 0 it stops once more than stopAfter items are merged (pods and
+// CRDs: the list tools show no more than reader.MaxListItems). Events pass 0:
+// list_events keeps the newest, which any namespace may hold, so every
+// namespace must be read.
+func listAcross[L any, I any](namespaces []string, what string, stopAfter int, list func(ns string) (L, error), items func(L) []I, merged *[]I) ([]string, error) {
 	var skipped []string
 	for _, ns := range namespaces {
 		l, err := list(ns)
@@ -258,8 +260,8 @@ func listAcross[L any, I any](namespaces []string, what string, list func(ns str
 			return nil, fmt.Errorf("list %s in %q: %w", what, ns, err)
 		}
 		*merged = append(*merged, items(l)...)
-		if len(*merged) > reader.MaxListItems {
-			break // the list tools cut it here anyway
+		if stopAfter > 0 && len(*merged) > stopAfter {
+			break
 		}
 	}
 	return skipped, nil
@@ -329,7 +331,7 @@ func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector str
 func (c *Client) listCRDAcross(ctx context.Context, kind string, k CRDKind, labelSelector string) (*unstructured.UnstructuredList, error) {
 	merged := &unstructured.UnstructuredList{}
 	merged.SetGroupVersionKind(gameplaneGroupVersion.WithKind(kind + "List"))
-	skipped, err := listAcross(c.namespaces, kind, func(ns string) (*unstructured.UnstructuredList, error) {
+	skipped, err := listAcross(c.namespaces, kind, reader.MaxListItems, func(ns string) (*unstructured.UnstructuredList, error) {
 		return c.dynamic.Resource(k.GVR).Namespace(ns).List(ctx, listOpts(labelSelector))
 	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items }, &merged.Items)
 	if err != nil {
@@ -378,7 +380,7 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 	}
 	if namespace == "" && len(c.namespaces) > 0 {
 		merged := &corev1.PodList{}
-		skipped, err := listAcross(c.namespaces, "pods", func(ns string) (*corev1.PodList, error) {
+		skipped, err := listAcross(c.namespaces, "pods", reader.MaxListItems, func(ns string) (*corev1.PodList, error) {
 			return c.typed.CoreV1().Pods(ns).List(ctx, listOpts(labelSelector))
 		}, func(l *corev1.PodList) []corev1.Pod { return l.Items }, &merged.Items)
 		if err != nil {
@@ -426,7 +428,7 @@ func (c *Client) ListEvents(ctx context.Context, namespace, fieldSelector string
 	}
 	if namespace == "" && len(c.namespaces) > 0 {
 		merged := &corev1.EventList{}
-		skipped, err := listAcross(c.namespaces, "events", func(ns string) (*corev1.EventList, error) {
+		skipped, err := listAcross(c.namespaces, "events", 0, func(ns string) (*corev1.EventList, error) {
 			return c.typed.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fieldSelector})
 		}, func(l *corev1.EventList) []corev1.Event { return l.Items }, &merged.Items)
 		if err != nil {

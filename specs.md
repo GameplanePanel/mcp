@@ -99,7 +99,7 @@ From `tools.go` `registeredToolNames` (the 7 core tools below, then `panelToolNa
 | `get_pod_logs` | `namespace`, `pod`, optional `container`, optional `tailLines` (capped 5000), optional `previous`, optional `cluster`, optional `server` | Log text (up to 256 KiB of the newest bytes; when truncated, prefixed with a notice) |
 | `propose_fix` | Optional `kind`/`namespace`/`name`, optional `cluster`, required `symptom` (free text) | Suggested diagnostics + fix text (never applies anything) |
 
-`list_pods` and `list_gameplane_resources` return at most 500 items (`reader.MaxListItems`). Past that the list is cut and its resource version reads `truncated (showing the first 500 of N items read; narrow with cluster, namespace or labelSelector)`, followed by `; ` and any merged-list notice. Break-glass mode asks the API server for at most 501 items per request (`Limit`), so N is what was read, not the server's total; the cut list carries no `continue` token. With an allow-list it stops listing further namespaces once more than 500 items are read. `list_events` is not limited this way: it keeps the newest 100 (see Call deadline).
+`list_pods` and `list_gameplane_resources` return at most 500 items (`reader.MaxListItems`). Past that the list is cut and its resource version reads `truncated (showing the first 500 of N items read; narrow with cluster, namespace or labelSelector)`, followed by `; ` and any merged-list notice. Break-glass mode asks the API server for at most 501 items per request (`Limit`), so N is what was read, not the server's total; the cut list carries no `continue` token. With an allow-list it stops listing further namespaces once more than 500 pods or CRD objects are read; event lists always read every allowed namespace, since the newest event can be in any of them. `list_events` is not limited this way: it keeps the newest 100 (see Call deadline).
 
 **Scope arguments** (all optional, carried to the reader as `reader.Target`):
 
@@ -281,7 +281,7 @@ The per-user client uses only the standard library (`net/http`, `crypto/tls`, `c
 - `internal/panel/deadline_test.go` — a cancelled fan-out returns the context error; `previous=true` on a system pod is refused with no request; on a game pod without `server` it still gets the server-required error.
 - `list_cap_test.go` — `list_pods` and `list_gameplane_resources` cut at 500 items with the notice (a merged-list notice kept, a real resource version replaced); smaller lists unchanged.
 - `internal/panel/skip_namespace_test.go` — a forbidden namespace is skipped and named, per cluster in a fan-out.
-- `internal/kube/list_limit_test.go` — pod and CRD lists send `Limit` 501; event lists send none.
+- `internal/kube/list_limit_test.go` — pod and CRD lists send `Limit` 501; event lists send none and, with an allow-list, read every namespace (501 older events in one namespace, the newest in the next).
 - `deadline_test.go` — the call deadline applies to `tools/call` only; event truncation keeps a `skipped namespaces` notice.
 - `internal/panel/source_test.go` — source-level GET-only tripwire.
 - `internal/panel/views_test.go` — pinned view table; excluded route fragments; `ReadView` path, query, cluster, pretty JSON, raw text, API errors; argument validation sends no request.
