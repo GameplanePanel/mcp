@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -78,12 +79,7 @@ var placeholderRe = regexp.MustCompile(`\{([a-z]+)\}`)
 
 // ViewNames returns every view name, sorted.
 func ViewNames() []string {
-	names := make([]string, 0, len(views))
-	for n := range views {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(views))
 }
 
 // ReadView reads one fixed panel route by view name and returns the response
@@ -144,7 +140,7 @@ func resolveView(name string, pathArgs, query map[string]string) (string, url.Va
 		if val == "" {
 			continue
 		}
-		if !contains(v.query, key) {
+		if !slices.Contains(v.query, key) {
 			return "", nil, fmt.Errorf("panel view %q takes no %s", name, key)
 		}
 		if len(val) > maxQueryValueBytes {
@@ -153,15 +149,6 @@ func resolveView(name string, pathArgs, query map[string]string) (string, url.Va
 		q.Set(key, val)
 	}
 	return path, q, nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // prettyJSON indents body when it is a JSON document and returns it as is

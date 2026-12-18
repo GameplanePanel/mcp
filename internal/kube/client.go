@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -62,8 +63,8 @@ var ErrNamespaceNotInScope = errors.New("namespace not in scope")
 // namespaced object without naming the namespace.
 var errNamespaceRequired = errors.New("namespace is required when the namespace allow-list is set")
 
-// CRDKind describes one of the 7 Gameplane CRDs (of 9 total; Cluster and
-// NetworkCapture are not exposed) this server can list/get.
+// CRDKind describes one of the 7 Gameplane CRDs (of 12 total; Cluster,
+// NetworkCapture, BackupExport, DNSZone and DNSRecordSet are not exposed) this server can list/get.
 // Exported (along with CRDKinds below) so callers outside this package —
 // e.g. this module's own tests, which need to build a matching fake
 // dynamic client — can enumerate the registry without this package growing
@@ -89,22 +90,12 @@ var CRDKinds = map[string]CRDKind{
 	"ModuleSource":   {GVR: gameplaneGroupVersion.WithResource("modulesources"), Namespaced: false},
 }
 
-// maxLogBytes bounds a single pod-logs response so a runaway container can't
-// stream an unbounded amount of text back through the tool result.
-const maxLogBytes = 256 << 10
-
-// truncatedLogNotice prefixes a PodLogs result when the requested tail
-// exceeded maxLogBytes and was trimmed to its newest bytes, so a caller
-// (and propose_fix's CrashLoop advice) knows the output was cut and which
-// end was kept (F-204).
-const truncatedLogNotice = "[gameplane-mcp: log output truncated to the newest 256 KiB]\n"
-
-// defaultTailLines is applied when a get_pod_logs call doesn't specify one.
-const defaultTailLines = 200
-
-// maxTailLines caps an explicit request so a caller can't ask for the entire
-// log history of a long-lived pod.
-const maxTailLines = 5000
+// Package-local names for the limits shared with the per-user reader
+// (internal/reader/limits.go).
+const (
+	maxLogBytes        = reader.MaxLogBytes
+	truncatedLogNotice = reader.TruncatedLogNotice
+)
 
 // NewScheme builds a runtime.Scheme that knows the corev1 types (for the
 // typed Pod/Event reads) plus the 7 exposed Gameplane CRD kinds, registered against
@@ -247,7 +238,33 @@ func skippable(err error) bool {
 // skippedNote is the resource-version annotation that records skipped
 // namespaces on a merged list.
 func skippedNote(skipped []string) string {
-	return "skipped namespaces: " + strings.Join(skipped, ", ")
+	return reader.SkippedNamespacesPrefix + strings.Join(skipped, ", ")
+}
+
+// listAcross calls list for each allow-listed namespace, in order, and
+// appends the items to merged. Namespaces that are absent or forbidden are
+// skipped; it returns their names. what names the resource in errors. With
+// stopAfter > 0 it stops once more than stopAfter items are merged (pods and
+// CRDs: the list tools show no more than reader.MaxListItems). Events pass 0:
+// list_events keeps the newest, which any namespace may hold, so every
+// namespace must be read.
+func listAcross[L any, I any](namespaces []string, what string, stopAfter int, list func(ns string) (L, error), items func(L) []I, merged *[]I) ([]string, error) {
+	var skipped []string
+	for _, ns := range namespaces {
+		l, err := list(ns)
+		if err != nil {
+			if skippable(err) {
+				skipped = append(skipped, ns)
+				continue
+			}
+			return nil, fmt.Errorf("list %s in %q: %w", what, ns, err)
+		}
+		*merged = append(*merged, items(l)...)
+		if stopAfter > 0 && len(*merged) > stopAfter {
+			break
+		}
+	}
+	return skipped, nil
 }
 
 func kindOf(kind string) (CRDKind, error) {
@@ -268,15 +285,17 @@ func (c *Client) resourceInterface(k CRDKind, namespace string) dynamic.Resource
 	return ri
 }
 
+// listOpts asks for at most one item more than the list tools show, so a
+// huge namespace is not read whole only to be cut to reader.MaxListItems.
+// Events are not limited this way: list_events keeps the newest, and the API
+// server pages in key order, not by time.
+func listOpts(labelSelector string) metav1.ListOptions {
+	return metav1.ListOptions{LabelSelector: labelSelector, Limit: reader.MaxListItems + 1}
+}
+
+// knownKindsList names every exposed kind, sorted, for error messages.
 func knownKindsList() string {
-	out := ""
-	for kind := range CRDKinds {
-		if out != "" {
-			out += ", "
-		}
-		out += kind
-	}
-	return out
+	return strings.Join(slices.Sorted(maps.Keys(CRDKinds)), ", ")
 }
 
 // ListCRD lists objects of a Gameplane CRD kind. namespace is ignored for
@@ -299,7 +318,7 @@ func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector str
 			return c.listCRDAcross(ctx, kind, k, labelSelector)
 		}
 	}
-	list, err := c.resourceInterface(k, namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	list, err := c.resourceInterface(k, namespace).List(ctx, listOpts(labelSelector))
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", kind, err)
 	}
@@ -312,17 +331,11 @@ func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector str
 func (c *Client) listCRDAcross(ctx context.Context, kind string, k CRDKind, labelSelector string) (*unstructured.UnstructuredList, error) {
 	merged := &unstructured.UnstructuredList{}
 	merged.SetGroupVersionKind(gameplaneGroupVersion.WithKind(kind + "List"))
-	var skipped []string
-	for _, ns := range c.namespaces {
-		list, err := c.dynamic.Resource(k.GVR).Namespace(ns).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
-		if err != nil {
-			if skippable(err) {
-				skipped = append(skipped, ns)
-				continue
-			}
-			return nil, fmt.Errorf("list %s in %q: %w", kind, ns, err)
-		}
-		merged.Items = append(merged.Items, list.Items...)
+	skipped, err := listAcross(c.namespaces, kind, reader.MaxListItems, func(ns string) (*unstructured.UnstructuredList, error) {
+		return c.dynamic.Resource(k.GVR).Namespace(ns).List(ctx, listOpts(labelSelector))
+	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items }, &merged.Items)
+	if err != nil {
+		return nil, err
 	}
 	if len(skipped) > 0 {
 		merged.SetResourceVersion(skippedNote(skipped))
@@ -367,24 +380,18 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 	}
 	if namespace == "" && len(c.namespaces) > 0 {
 		merged := &corev1.PodList{}
-		var skipped []string
-		for _, ns := range c.namespaces {
-			list, err := c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
-			if err != nil {
-				if skippable(err) {
-					skipped = append(skipped, ns)
-					continue
-				}
-				return nil, fmt.Errorf("list pods in %q: %w", ns, err)
-			}
-			merged.Items = append(merged.Items, list.Items...)
+		skipped, err := listAcross(c.namespaces, "pods", reader.MaxListItems, func(ns string) (*corev1.PodList, error) {
+			return c.typed.CoreV1().Pods(ns).List(ctx, listOpts(labelSelector))
+		}, func(l *corev1.PodList) []corev1.Pod { return l.Items }, &merged.Items)
+		if err != nil {
+			return nil, err
 		}
 		if len(skipped) > 0 {
 			merged.ResourceVersion = skippedNote(skipped)
 		}
 		return merged, nil
 	}
-	list, err := c.typed.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	list, err := c.typed.CoreV1().Pods(namespace).List(ctx, listOpts(labelSelector))
 	if err != nil {
 		return nil, fmt.Errorf("list pods in %q: %w", namespace, err)
 	}
@@ -421,17 +428,11 @@ func (c *Client) ListEvents(ctx context.Context, namespace, fieldSelector string
 	}
 	if namespace == "" && len(c.namespaces) > 0 {
 		merged := &corev1.EventList{}
-		var skipped []string
-		for _, ns := range c.namespaces {
-			list, err := c.typed.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fieldSelector})
-			if err != nil {
-				if skippable(err) {
-					skipped = append(skipped, ns)
-					continue
-				}
-				return nil, fmt.Errorf("list events in %q: %w", ns, err)
-			}
-			merged.Items = append(merged.Items, list.Items...)
+		skipped, err := listAcross(c.namespaces, "events", 0, func(ns string) (*corev1.EventList, error) {
+			return c.typed.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fieldSelector})
+		}, func(l *corev1.EventList) []corev1.Event { return l.Items }, &merged.Items)
+		if err != nil {
+			return nil, err
 		}
 		if len(skipped) > 0 {
 			merged.ResourceVersion = skippedNote(skipped)
@@ -445,9 +446,8 @@ func (c *Client) ListEvents(ctx context.Context, namespace, fieldSelector string
 	return list, nil
 }
 
-// PodLogs fetches (a bounded tail of) a pod's logs. tailLines <= 0 applies
-// defaultTailLines; a request above maxTailLines is capped rather than
-// rejected, so an overly broad ask degrades gracefully instead of failing.
+// PodLogs fetches (a bounded tail of) a pod's logs. tailLines goes through
+// reader.ClampTailLines: a default when unset, capped when too large.
 func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, tailLines int64, previous bool) (string, error) {
 	if err := checkTarget(ctx); err != nil {
 		return "", err
@@ -458,13 +458,7 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 	if err := c.requireNamespace(namespace); err != nil {
 		return "", err
 	}
-	tail := tailLines
-	switch {
-	case tail <= 0:
-		tail = defaultTailLines
-	case tail > maxTailLines:
-		tail = maxTailLines
-	}
+	tail := reader.ClampTailLines(tailLines)
 	opts := &corev1.PodLogOptions{
 		Container: container,
 		Previous:  previous,

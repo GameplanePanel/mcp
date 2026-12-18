@@ -1,9 +1,9 @@
 // Command mcp-server is a strictly read-only Model Context Protocol (MCP)
 // server for Gameplane clusters: it lets an AI assistant read cluster state
-// (7 of Gameplane's 9 CRDs — not Cluster or NetworkCapture — plus Pods,
-// Events, pod logs) and propose fixes as plain text — SUGGESTED YAML or
-// kubectl commands for a human operator to review
-// and run. It never creates, updates, patches, deletes, or applies anything.
+// (7 of Gameplane's 12 CRDs; not Cluster, NetworkCapture, BackupExport,
+// DNSZone or DNSRecordSet; plus Pods, Events, pod logs) and propose fixes as
+// plain text — SUGGESTED YAML or kubectl commands for a human operator to
+// review and run. It never creates, updates, patches, deletes, or applies anything.
 //
 // That is a hard invariant, held by two layers:
 //  1. The handler boundary: every tool handler in this package (tools.go,
@@ -77,6 +77,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -160,6 +161,9 @@ func runServe(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("load kubeconfig: %w", err)
 		}
+		// One Kubernetes request may not use the whole call deadline; the
+		// same bound as one API request in per-user mode.
+		cfg.Timeout = kubeRequestTimeout
 		client, err := kube.New(cfg)
 		if err != nil {
 			return fmt.Errorf("build kubernetes client: %w", err)
@@ -200,9 +204,9 @@ func newMCPServer(c reader.Reader) *mcp.Server {
 		Name:    "gameplane-mcp-server",
 		Version: Version,
 	}, &mcp.ServerOptions{
-		Instructions: "Strictly read-only access to a Gameplane cluster: list/get 7 of " +
-			"Gameplane's 9 CRDs (not Cluster or NetworkCapture), Pods, Events, and pod " +
-			"logs, and get suggested fixes as text via propose_fix. No tool here ever " +
+		Instructions: "Strictly read-only access to a Gameplane cluster: list/get 7 " +
+			"Gameplane CRD kinds (GameServer, GameTemplate, Backup, BackupSchedule, " +
+			"Restore, Module, ModuleSource), Pods, Events, and pod logs, and get suggested fixes as text via propose_fix. No tool here ever " +
 			"creates, updates, patches, deletes, or applies anything. In per-user mode " +
 			"reads go through the Gameplane API as the token's user, across the clusters " +
 			"that user may read (pass cluster to pick one; list results are annotated " +
@@ -213,6 +217,32 @@ func newMCPServer(c reader.Reader) *mcp.Server {
 			"cluster's Gameplane namespaces only, and the panel-only tools answer " +
 			"\"per-user mode only\".",
 	})
+	server.AddReceivingMiddleware(toolCallDeadline(toolCallTimeout))
 	registerTools(server, c)
 	return server
+}
+
+// toolCallTimeout bounds one tool call end to end. Single requests already
+// time out (30 s per request, 10 s per cluster in a per-user fan-out), but a
+// call can chain many of them (one per namespace): without this a slow or
+// stalled API server could hold the session for a very long time.
+const toolCallTimeout = 2 * time.Minute
+
+// kubeRequestTimeout bounds one break-glass Kubernetes request, log streams
+// included (a non-following tail of at most 5000 lines).
+const kubeRequestTimeout = 30 * time.Second
+
+// toolCallDeadline returns middleware that gives every tools/call request a
+// deadline of d. Other methods (initialize, tools/list, ...) are untouched.
+func toolCallDeadline(d time.Duration) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method != "tools/call" {
+				return next(ctx, method, req)
+			}
+			ctx, cancel := context.WithTimeout(ctx, d)
+			defer cancel()
+			return next(ctx, method, req)
+		}
+	}
 }
