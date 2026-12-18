@@ -293,6 +293,47 @@ func listOpts(labelSelector string) metav1.ListOptions {
 	return metav1.ListOptions{LabelSelector: labelSelector, Limit: reader.MaxListItems + 1}
 }
 
+// pagedList reads list pages, following the continue token, until more than
+// reader.MaxListItems items are read or the server has no more. The API
+// server may return fewer items than the limit together with a continue
+// token, so one page alone can hide items without the tools knowing. The
+// first page carries the merged items; its continue token is cleared when
+// everything was read, and left set otherwise.
+func pagedList[L any, I any](sel string, list func(metav1.ListOptions) (L, error), items func(L) *[]I, cont func(L) string, setCont func(L, string)) (L, error) {
+	opts := listOpts(sel)
+	first, err := list(opts)
+	if err != nil {
+		return first, err
+	}
+	all := items(first)
+	next := cont(first)
+	for next != "" && len(*all) <= reader.MaxListItems {
+		opts.Continue = next
+		page, err := list(opts)
+		if err != nil {
+			return first, err
+		}
+		*all = append(*all, *items(page)...)
+		next = cont(page)
+	}
+	setCont(first, next)
+	return first, nil
+}
+
+// listCRDPaged lists ri through pagedList.
+func listCRDPaged(ctx context.Context, ri dynamic.ResourceInterface, sel string) (*unstructured.UnstructuredList, error) {
+	return pagedList(sel, func(o metav1.ListOptions) (*unstructured.UnstructuredList, error) { return ri.List(ctx, o) },
+		func(l *unstructured.UnstructuredList) *[]unstructured.Unstructured { return &l.Items },
+		(*unstructured.UnstructuredList).GetContinue, (*unstructured.UnstructuredList).SetContinue)
+}
+
+// listPodsPaged lists the pods of ns through pagedList.
+func (c *Client) listPodsPaged(ctx context.Context, ns, sel string) (*corev1.PodList, error) {
+	return pagedList(sel, func(o metav1.ListOptions) (*corev1.PodList, error) { return c.typed.CoreV1().Pods(ns).List(ctx, o) },
+		func(l *corev1.PodList) *[]corev1.Pod { return &l.Items },
+		func(l *corev1.PodList) string { return l.Continue }, func(l *corev1.PodList, v string) { l.Continue = v })
+}
+
 // knownKindsList names every exposed kind, sorted, for error messages.
 func knownKindsList() string {
 	return strings.Join(slices.Sorted(maps.Keys(CRDKinds)), ", ")
@@ -318,7 +359,7 @@ func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector str
 			return c.listCRDAcross(ctx, kind, k, labelSelector)
 		}
 	}
-	list, err := c.resourceInterface(k, namespace).List(ctx, listOpts(labelSelector))
+	list, err := listCRDPaged(ctx, c.resourceInterface(k, namespace), labelSelector)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", kind, err)
 	}
@@ -332,7 +373,7 @@ func (c *Client) listCRDAcross(ctx context.Context, kind string, k CRDKind, labe
 	merged := &unstructured.UnstructuredList{}
 	merged.SetGroupVersionKind(gameplaneGroupVersion.WithKind(kind + "List"))
 	skipped, err := listAcross(c.namespaces, kind, reader.MaxListItems, func(ns string) (*unstructured.UnstructuredList, error) {
-		return c.dynamic.Resource(k.GVR).Namespace(ns).List(ctx, listOpts(labelSelector))
+		return listCRDPaged(ctx, c.dynamic.Resource(k.GVR).Namespace(ns), labelSelector)
 	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items }, &merged.Items)
 	if err != nil {
 		return nil, err
@@ -381,7 +422,7 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 	if namespace == "" && len(c.namespaces) > 0 {
 		merged := &corev1.PodList{}
 		skipped, err := listAcross(c.namespaces, "pods", reader.MaxListItems, func(ns string) (*corev1.PodList, error) {
-			return c.typed.CoreV1().Pods(ns).List(ctx, listOpts(labelSelector))
+			return c.listPodsPaged(ctx, ns, labelSelector)
 		}, func(l *corev1.PodList) []corev1.Pod { return l.Items }, &merged.Items)
 		if err != nil {
 			return nil, err
@@ -391,7 +432,7 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 		}
 		return merged, nil
 	}
-	list, err := c.typed.CoreV1().Pods(namespace).List(ctx, listOpts(labelSelector))
+	list, err := c.listPodsPaged(ctx, namespace, labelSelector)
 	if err != nil {
 		return nil, fmt.Errorf("list pods in %q: %w", namespace, err)
 	}
