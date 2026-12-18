@@ -116,24 +116,34 @@ func unavailableNotice(ids []string) string {
 // mergeAcross runs list against every cluster through fanOut and merges the
 // items in /clusters order, tagging each with its cluster through annotate.
 // It returns the merged items and the resource version that names any
-// unavailable clusters ("" when every cluster answered or was skipped).
-func mergeAcross[L any, I any](ctx context.Context, c *Client, list func(context.Context) (L, error), items func(L) []I, annotate func(*I, string)) ([]I, string, error) {
+// unavailable clusters and any namespace a cluster skipped, as
+// cluster/namespace ("" when there is neither).
+func mergeAcross[L any, I any](ctx context.Context, c *Client, list func(context.Context) (L, error), items func(L) []I, rvOf func(L) string, annotate func(*I, string)) ([]I, string, error) {
 	results, unavailable, err := fanOut(ctx, c, list)
 	if err != nil {
 		return nil, "", err
 	}
 	var merged []I
+	var skipped []string
 	for _, r := range results {
 		for _, it := range items(r.val) {
 			annotate(&it, r.id)
 			merged = append(merged, it)
 		}
+		if rest, ok := strings.CutPrefix(rvOf(r.val), reader.SkippedNamespacesPrefix); ok {
+			for _, ns := range strings.Split(rest, ", ") {
+				skipped = append(skipped, r.id+"/"+ns)
+			}
+		}
 	}
-	rv := ""
+	var notices []string
 	if len(unavailable) > 0 {
-		rv = unavailableNotice(unavailable)
+		notices = append(notices, unavailableNotice(unavailable))
 	}
-	return merged, rv, nil
+	if len(skipped) > 0 {
+		notices = append(notices, reader.SkippedNamespacesPrefix+strings.Join(skipped, ", "))
+	}
+	return merged, strings.Join(notices, "; "), nil
 }
 
 // listCRDAcross merges kind across every cluster, annotating each item.
@@ -141,6 +151,7 @@ func (c *Client) listCRDAcross(ctx context.Context, k kindInfo, ns, sel string) 
 	items, rv, err := mergeAcross(ctx, c, func(ctx context.Context) (*unstructured.UnstructuredList, error) {
 		return c.listCRDLocal(ctx, k, ns, sel)
 	}, func(l *unstructured.UnstructuredList) []unstructured.Unstructured { return l.Items },
+		func(l *unstructured.UnstructuredList) string { return l.GetResourceVersion() },
 		func(it *unstructured.Unstructured, id string) {
 			it.SetAnnotations(annotateCluster(it.GetAnnotations(), id))
 		})
@@ -159,6 +170,7 @@ func (c *Client) listPodsAcross(ctx context.Context, ns, sel string) (*corev1.Po
 	items, rv, err := mergeAcross(ctx, c, func(ctx context.Context) (*corev1.PodList, error) {
 		return c.listPodsLocal(ctx, ns, sel)
 	}, func(l *corev1.PodList) []corev1.Pod { return l.Items },
+		func(l *corev1.PodList) string { return l.ResourceVersion },
 		func(p *corev1.Pod, id string) { p.Annotations = annotateCluster(p.Annotations, id) })
 	if err != nil {
 		return nil, err
@@ -173,6 +185,7 @@ func (c *Client) listEventsAcross(ctx context.Context, ns, fsel string) (*corev1
 	items, rv, err := mergeAcross(ctx, c, func(ctx context.Context) (*corev1.EventList, error) {
 		return c.listEventsLocal(ctx, ns, fsel)
 	}, func(l *corev1.EventList) []corev1.Event { return l.Items },
+		func(l *corev1.EventList) string { return l.ResourceVersion },
 		func(e *corev1.Event, id string) { e.Annotations = annotateCluster(e.Annotations, id) })
 	if err != nil {
 		return nil, err
