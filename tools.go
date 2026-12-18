@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -123,8 +122,26 @@ func listResourcesHandler(c reader.Reader) mcp.ToolHandlerFor[listResourcesInput
 		if err != nil {
 			return nil, nil, err
 		}
+		if n := len(list.Items); n > reader.MaxListItems {
+			list.Items = list.Items[:reader.MaxListItems]
+			list.SetResourceVersion(truncatedListNotice(n, list.GetResourceVersion()))
+			// A paging token from a break-glass List is of no use to the caller.
+			list.SetContinue("")
+			list.SetRemainingItemCount(nil)
+		}
 		return renderJSON(in.Kind+" list", list)
 	}
+}
+
+// truncatedListNotice is the resource version of a list cut to
+// reader.MaxListItems. n is the number of items read (with break-glass paging
+// the server may hold more); a reader's merged-list notice in rv is kept.
+func truncatedListNotice(n int, rv string) string {
+	notice := fmt.Sprintf("truncated (showing the first %d of %d items read; narrow with cluster, namespace or labelSelector)", reader.MaxListItems, n)
+	if reader.IsListNotice(rv) {
+		notice += "; " + rv
+	}
+	return notice
 }
 
 // --- get_gameplane_resource ---
@@ -162,6 +179,12 @@ func listPodsHandler(c reader.Reader) mcp.ToolHandlerFor[listPodsInput, any] {
 		list, err := c.ListPods(ctx, in.Namespace, in.LabelSelector)
 		if err != nil {
 			return nil, nil, err
+		}
+		if n := len(list.Items); n > reader.MaxListItems {
+			list.Items = list.Items[:reader.MaxListItems]
+			list.ResourceVersion = truncatedListNotice(n, list.ResourceVersion)
+			list.Continue = ""
+			list.RemainingItemCount = nil
 		}
 		return renderJSON("pod list", list)
 	}
@@ -243,7 +266,8 @@ func filterEventsByLabel(list *corev1.EventList, selector string) (*corev1.Event
 // bounds the list to maxListEvents. If the list is truncated, it mutates
 // the list metadata to include a truncation notice in the resourceVersion
 // field, since MCP text responses don't have a structured place for metadata.
-// An existing unavailable-clusters notice is kept after the truncation notice.
+// An existing unavailable-clusters or skipped-namespaces notice is kept after
+// the truncation notice.
 // Returns a DeepCopy to avoid mutating the input.
 func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 	out := list.DeepCopy()
@@ -258,7 +282,7 @@ func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 	if len(out.Items) > maxListEvents {
 		out.Items = out.Items[:maxListEvents]
 		notice := fmt.Sprintf("truncated (showing newest %d of %d events)", maxListEvents, len(list.Items))
-		if strings.HasPrefix(list.ResourceVersion, reader.UnavailableClustersPrefix) {
+		if reader.IsListNotice(list.ResourceVersion) {
 			notice += "; " + list.ResourceVersion
 		}
 		out.ResourceVersion = notice
