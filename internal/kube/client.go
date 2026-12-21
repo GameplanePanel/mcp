@@ -516,7 +516,7 @@ func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, 
 		return "", fmt.Errorf("read logs for pod %s/%s: %w", namespace, pod, err)
 	}
 	// Keep the newest maxLogBytes, not the oldest: the tail is what the
-	// CrashLoop advice in propose_fix actually needs (F-204).
+	// CrashLoop advice in propose_fix actually needs.
 	if truncated {
 		return truncatedLogNotice + string(data), nil
 	}

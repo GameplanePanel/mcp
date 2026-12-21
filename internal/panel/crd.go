@@ -87,16 +87,27 @@ func (c *Client) namespaces(ctx context.Context) ([]string, error) {
 }
 
 // ListCRD lists objects of kind. With no cluster in the context it fans out
-// across every registered cluster.
+// across every registered cluster. The API's CRD list routes ignore
+// labelSelector, so it is applied here to the items they return.
 func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector string) (*unstructured.UnstructuredList, error) {
 	k, err := lookupKind(kind)
 	if err != nil {
 		return nil, err
 	}
-	if reader.TargetFrom(ctx).Cluster != "" {
-		return c.listCRDLocal(ctx, k, namespace, labelSelector)
+	sel, err := parseSelector(labelSelector)
+	if err != nil {
+		return nil, err
 	}
-	return c.listCRDAcross(ctx, k, namespace, labelSelector)
+	list := c.listCRDAcross
+	if reader.TargetFrom(ctx).Cluster != "" {
+		list = c.listCRDLocal
+	}
+	out, err := list(ctx, k, namespace, labelSelector)
+	if err != nil {
+		return nil, err
+	}
+	out.Items = selectItems(out.Items, sel, func(it *unstructured.Unstructured) map[string]string { return it.GetLabels() })
+	return out, nil
 }
 
 // listCRDLocal lists kind in the selected cluster. A namespaced kind with no
@@ -148,27 +159,25 @@ func (c *Client) listCRDIn(ctx context.Context, k kindInfo, ns, sel string) (*un
 
 // eachNamespace lists each namespace in order and concatenates the items.
 // A namespace that answers 403 or 404 is skipped, as break-glass mode skips
-// one it may not read, and the returned resource version names the skipped
-// ones ("" when none was). Any other error stops the loop and is returned.
-func eachNamespace[L any, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, string, error) {
+// one it may not read. The returned resource version names the skipped ones
+// and keeps any notice on the namespaces' own lists ("" when there is
+// neither). Any other error stops the loop and is returned.
+func eachNamespace[L versioned, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, string, error) {
 	var out []I
-	var skipped []string
+	var notices listNotices
 	for _, n := range namespaces {
 		l, err := list(n)
 		if err != nil {
 			if isSkippedStatus(err) {
-				skipped = append(skipped, n)
+				notices.skipped = append(notices.skipped, n)
 				continue
 			}
 			return nil, "", err
 		}
 		out = append(out, items(l)...)
+		notices.add(l.GetResourceVersion(), "")
 	}
-	rv := ""
-	if len(skipped) > 0 {
-		rv = reader.SkippedNamespacesPrefix + strings.Join(skipped, ", ")
-	}
-	return out, rv, nil
+	return out, notices.resourceVersion(), nil
 }
 
 // ownServers reads /users/me/servers and keeps only the items in ns when ns

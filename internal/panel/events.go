@@ -2,6 +2,8 @@ package panel
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -26,6 +28,15 @@ type serverEvent struct {
 	Count   int32  `json:"count"`
 }
 
+// kubeEvents is the /kube-events answer. The API returns only the newest
+// events of a namespace: Truncated says it left some out, Total how many there
+// were.
+type kubeEvents struct {
+	corev1.EventList
+	Truncated bool `json:"truncated"`
+	Total     int  `json:"total"`
+}
+
 // toEvent converts a server event row to a corev1.Event. A malformed time
 // leaves LastTimestamp zero rather than failing the whole list.
 func (e serverEvent) toEvent(ns string) corev1.Event {
@@ -48,9 +59,18 @@ func (e serverEvent) toEvent(ns string) corev1.Event {
 	return ev
 }
 
+// errServerFieldSelector is returned when a field selector comes with a server
+// target: /servers/{name}/events has no selector, and dropping it silently
+// would return events the caller asked to leave out.
+var errServerFieldSelector = errors.New("fieldSelector cannot be combined with server in per-user mode: the server's events are already limited to that server")
+
 // ListEvents lists events. With no cluster in the context it fans out across
-// every registered cluster.
+// every registered cluster. A field selector with a server target is refused
+// before any request.
 func (c *Client) ListEvents(ctx context.Context, namespace, fieldSelector string) (*corev1.EventList, error) {
+	if fieldSelector != "" && reader.TargetFrom(ctx).Server != "" {
+		return nil, errServerFieldSelector
+	}
 	if reader.TargetFrom(ctx).Cluster != "" {
 		return c.listEventsLocal(ctx, namespace, fieldSelector)
 	}
@@ -97,9 +117,12 @@ func (c *Client) eventsIn(ctx context.Context, ns, fsel string) (*corev1.EventLi
 	if fsel != "" {
 		q.Set("fieldSelector", fsel)
 	}
-	out := &corev1.EventList{}
-	if err := c.get(ctx, "/kube-events", q, out); err != nil {
+	var out kubeEvents
+	if err := c.get(ctx, "/kube-events", q, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	if out.Truncated {
+		out.ResourceVersion = fmt.Sprintf("%s%s (%d of %d)", reader.CutEventsPrefix, ns, len(out.Items), out.Total)
+	}
+	return &out.EventList, nil
 }

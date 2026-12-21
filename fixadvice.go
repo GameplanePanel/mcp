@@ -8,7 +8,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -17,9 +19,12 @@ import (
 
 // fixRule matches a propose_fix symptom against a set of keywords and
 // contributes a block of suggested diagnostics/remediation text when any
-// keyword is found (case-insensitively) in the symptom.
+// keyword is found (case-insensitively) in the symptom. keywords match
+// anywhere, also inside a word; words match only as a whole word, for terms
+// short enough to appear inside others ("oom" in "room").
 type fixRule struct {
 	keywords []string
+	words    []string
 	advice   string
 }
 
@@ -38,8 +43,7 @@ var fixRules = []fixRule{
 		keywords: []string{"imagepullbackoff", "errimagepull", "image pull", "pull image"},
 		advice: "Image pull failures are almost always a wrong tag/digest, a private " +
 			"registry needing imagePullSecrets, or a registry the cluster's nodes " +
-			"can't reach (see netguard's dial-guard docs if the registry is behind " +
-			"an SSRF allowlist). Suggested YAML check:\n" +
+			"can't reach. Suggested YAML check:\n" +
 			"  kubectl get pod <pod> -n <namespace> -o jsonpath='{.spec.containers[*].image}'\n" +
 			"  kubectl get pod <pod> -n <namespace> -o jsonpath='{.spec.imagePullSecrets}'",
 	},
@@ -54,7 +58,8 @@ var fixRules = []fixRule{
 			"  kubectl get nodes -o wide",
 	},
 	{
-		keywords: []string{"oom", "outofmemory", "out of memory", "oomkilled"},
+		keywords: []string{"outofmemory", "out of memory", "oomkill"},
+		words:    []string{"oom", "ooms"},
 		advice: "OOMKilled means the container exceeded its memory limit. Either the " +
 			"limit is too low for the game/mods in use, or there's a genuine leak. " +
 			"Suggested YAML patch (apply by hand after review):\n" +
@@ -144,13 +149,12 @@ const genericAdvice = "No specific heuristic matched this symptom text. Start fr
 
 func matchFixRules(symptom string) []fixRule {
 	lower := strings.ToLower(symptom)
+	symptomWords := strings.FieldsFunc(lower, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	var out []fixRule
 	for _, rule := range fixRules {
-		for _, kw := range rule.keywords {
-			if strings.Contains(lower, kw) {
-				out = append(out, rule)
-				break
-			}
+		if slices.ContainsFunc(rule.keywords, func(kw string) bool { return strings.Contains(lower, kw) }) ||
+			slices.ContainsFunc(rule.words, func(w string) bool { return slices.Contains(symptomWords, w) }) {
+			out = append(out, rule)
 		}
 	}
 	return out
