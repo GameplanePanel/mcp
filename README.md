@@ -169,7 +169,9 @@ Every tool except `propose_fix` also takes these optional arguments:
   `get_pod_logs`. In per-user mode it routes pod, event and log reads through
   that server (`/servers/{name}/…`). `get_pod_logs` requires it for game
   server pods. Without it, logs are readable only for the API and operator
-  system pods.
+  system pods. With `server` set in per-user mode, `list_pods` applies
+  `labelSelector` in this server, and `list_events` refuses `fieldSelector`
+  because the events are already limited to that server.
 
 In per-user mode this server applies `labelSelector` to the objects returned by
 `list_gameplane_resources` itself, because the Gameplane API ignores it on those

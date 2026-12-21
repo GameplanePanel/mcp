@@ -215,7 +215,7 @@ type listEventsInput struct {
 	Cluster       string `json:"cluster,omitempty" jsonschema:"Optional registered cluster ID. Per-user mode only. Empty: lists cover every cluster you may read (each item is annotated gameplane.local/cluster); gets use the local cluster."`
 	Server        string `json:"server,omitempty" jsonschema:"Optional GameServer name. Per-user mode uses it to read that server's pods, events and logs; required by get_pod_logs in per-user mode for game server pods."`
 	Namespace     string `json:"namespace,omitempty" jsonschema:"Namespace to list within. Empty lists across all namespaces."`
-	FieldSelector string `json:"fieldSelector,omitempty" jsonschema:"Optional field selector, e.g. 'involvedObject.name=my-server,involvedObject.kind=GameServer'."`
+	FieldSelector string `json:"fieldSelector,omitempty" jsonschema:"Optional field selector, e.g. 'involvedObject.name=my-server,involvedObject.kind=GameServer'. Per-user mode refuses it together with server."`
 	LabelSelector string `json:"labelSelector,omitempty" jsonschema:"Optional label selector."`
 }
 

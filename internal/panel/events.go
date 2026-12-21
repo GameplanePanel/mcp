@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
@@ -48,9 +49,18 @@ func (e serverEvent) toEvent(ns string) corev1.Event {
 	return ev
 }
 
+// errServerFieldSelector is returned when a field selector comes with a server
+// target: /servers/{name}/events has no selector, and dropping it silently
+// would return events the caller asked to leave out.
+var errServerFieldSelector = errors.New("fieldSelector cannot be combined with server in per-user mode: the server's events are already limited to that server")
+
 // ListEvents lists events. With no cluster in the context it fans out across
-// every registered cluster.
+// every registered cluster. A field selector with a server target is refused
+// before any request.
 func (c *Client) ListEvents(ctx context.Context, namespace, fieldSelector string) (*corev1.EventList, error) {
+	if fieldSelector != "" && reader.TargetFrom(ctx).Server != "" {
+		return nil, errServerFieldSelector
+	}
 	if reader.TargetFrom(ctx).Cluster != "" {
 		return c.listEventsLocal(ctx, namespace, fieldSelector)
 	}

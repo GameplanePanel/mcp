@@ -12,12 +12,23 @@ import (
 // Pod reads.
 
 // ListPods lists pods. With no cluster in the context it fans out across every
-// registered cluster.
+// registered cluster. The per-server pod route has no selector, so
+// labelSelector is applied here to the pods returned.
 func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) (*corev1.PodList, error) {
-	if reader.TargetFrom(ctx).Cluster != "" {
-		return c.listPodsLocal(ctx, namespace, labelSelector)
+	sel, err := parseSelector(labelSelector)
+	if err != nil {
+		return nil, err
 	}
-	return c.listPodsAcross(ctx, namespace, labelSelector)
+	list := c.listPodsAcross
+	if reader.TargetFrom(ctx).Cluster != "" {
+		list = c.listPodsLocal
+	}
+	out, err := list(ctx, namespace, labelSelector)
+	if err != nil {
+		return nil, err
+	}
+	out.Items = selectItems(out.Items, sel, func(p *corev1.Pod) map[string]string { return p.Labels })
+	return out, nil
 }
 
 // listPodsLocal lists pods in the selected cluster. A server target or a
