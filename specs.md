@@ -46,13 +46,23 @@ mcp-server/
 ├── panel_invariants_test.go  # Panel client invariant tripwire; both clients satisfy reader.Reader
 ├── panel_tools_test.go       # Panel-only tools: route per tool, argument errors, break-glass refusal
 ├── deadline_test.go          # Tool-call deadline middleware; event truncation notices
+├── list_cap_test.go          # 500-item cap of the two list tools
+├── main_serve_test.go        # serve refuses a token without a panel URL
+├── security_roundtrip_test.go # GameServer security fields returned unredacted
+├── cut_events_test.go        # Cut-events notice kept by list_events
+├── fixadvice_test.go         # OOM whole-word match; image pull advice
 ├── internal/reader/
 │   ├── reader.go             # Reader interface (six read methods); ViewReader (ReadView); Target and WithTarget/TargetFrom context helpers
 │   └── limits.go             # Limits and notice prefixes shared by both readers; ClampTailLines
 ├── internal/kube/
 │   ├── client.go             # Break-glass Client; namespace allow-list (WithNamespaces, ParseNamespaces); List/Get methods; CRDKinds registry
+│   ├── log_tail.go           # Ring buffer that keeps the newest 256 KiB of a pod log
 │   ├── allowlist_test.go     # Allow-list and cluster-rejection tests (fake clientsets)
-│   └── client_test.go        # Fake client tests
+│   ├── client_test.go        # Fake client tests
+│   ├── list_limit_test.go    # List limit of 501 for pods and CRDs, none for events
+│   ├── log_tail_test.go      # Newest bytes kept, bounded buffer, stream errors
+│   ├── log_tail_rune_test.go # Cut log starts on a rune boundary
+│   └── paging_test.go        # Continue tokens followed
 ├── internal/panel/
 │   ├── client.go             # Per-user Client; New; single GET request helper (get); APIError
 │   ├── crd.go                # Kind→path table; CRD list (per namespace, GameServer fallback) and get
@@ -65,12 +75,21 @@ mcp-server/
 │   ├── views.go              # Fixed view table (name → GET route + allowed query keys); ReadView; argument validation
 │   ├── client_test.go        # httptest-based path, header, error and conversion tests
 │   ├── fanout_test.go        # Fan-out merge, unavailable and skipped-cluster tests
+│   ├── skip_namespace_test.go # Forbidden namespaces skipped and named
+│   ├── crd_selector_test.go  # labelSelector applied to CRD lists
+│   ├── server_selector_test.go # Selectors with a server target
+│   ├── cut_events_test.go    # Notice for events the API cut
+│   ├── hardening_test.go     # Redirects not followed; log trimming
 │   ├── deadline_test.go      # Cancelled fan-out error; previous logs refused for system pods
 │   ├── views_test.go         # Pinned view table, excluded routes, ReadView path/query/validation
 │   └── source_test.go        # Source tripwire: GET-only HTTP usage in the package
 ├── go.mod                    # Dependencies
 ├── go.sum
 ├── .testcoverage.yml         # Coverage gate (70%)
+├── Dockerfile                # Image build, run from the Gameplane repository root
+├── system-deps.toml          # Dev container dependencies read by Gameplane
+├── AGENTS.md                 # AI assistant guide (CLAUDE.md is a symlink to it)
+├── specs.md                  # This file
 └── README.md                 # Run instructions; two modes; RBAC scope; transport details
 ```
 
@@ -112,7 +131,7 @@ Pod logs read the complete finite Kubernetes tail response while retaining only 
 
 ### Panel-only tools (21, per-user mode)
 
-From `panel_tools.go` `panelToolNames`. Each handler checks that the reader implements `reader.ViewReader` (only `*panel.Client` does) and otherwise returns `errPerUserOnly` ("this tool is available in per-user mode only …") before reading its input. It then maps its input onto one view name from `internal/panel/views.go` and calls `ReadView`. Tools that read one cluster take an optional `cluster` (added as the `cluster` query, as for every panel read; empty means the local cluster, no fan-out); `whoami`, `list_clusters`, `list_audit_events`, `verify_audit_chain`, `list_roles`, `list_users` and `get_installation` take none. JSON bodies are re-indented with `json.Indent` (numbers kept exact); other bodies are returned as is. No view changes panel or cluster state: `/servers/{name}:captures` is audited by the API, and status and player reads may make the agent query the game over RCON.
+From `panel_tools.go` `panelToolNames`. Each handler checks that the reader implements `reader.ViewReader` (only `*panel.Client` does) and otherwise returns `errPerUserOnly` ("this tool is available in per-user mode only …") before reading its input. It then maps its input onto one view name from `internal/panel/views.go` and calls `ReadView`. Tools that read one cluster take an optional `cluster` (added as the `cluster` query, as for every panel read; empty means the local cluster, no fan-out; for `get_fleet` the API then answers for every cluster you may read); `whoami`, `list_clusters`, `list_audit_events`, `verify_audit_chain`, `list_roles`, `list_users` and `get_installation` take none. JSON bodies are re-indented with `json.Indent` (numbers kept exact); other bodies are returned as is. No view changes panel or cluster state: `/servers/{name}:captures` is audited by the API, and status and player reads may make the agent query the game over RCON.
 
 | Tool | Input | View → route |
 |---|---|---|
@@ -129,7 +148,7 @@ From `panel_tools.go` `panelToolNames`. Each handler checks that the reader impl
 | `get_server_log_history` | `name`, `namespace`, `source` (`game` default, `pod`), `before` (paging cursor from the previous page) | `game_log_history` → `/servers/{name}/logs/history`; `pod_log_history` → `/servers/{name}/logs/pod/history` |
 | `list_captures` | `name`, `namespace` | `captures` → `/servers/{name}:captures` |
 | `get_cluster_overview` | `part` (`view` default, `info`, `stats`) | `cluster[_info\|_stats]` → `/cluster[/info\|/stats]` |
-| `get_fleet` | `part` (`inventory` default, `placements`), `limit`, `namespace` (placements only; refused with inventory, which the API rejects) | `fleet_inventory` → `/fleet/inventory`; `fleet_placements` → `/fleet/placements` |
+| `get_fleet` | `cluster` (empty: every cluster you may read), `part` (`inventory` default, `placements`), `limit`, `namespace` (placements only; refused with inventory, which the API rejects) | `fleet_inventory` → `/fleet/inventory`; `fleet_placements` → `/fleet/placements` |
 | `list_backup_destinations` | optional `name`, `namespace` | `backup_destinations` → `/backup-destinations`; `backup_destination` → `/backup-destinations/{name}` |
 | `list_dns_zones` | optional `zone` (lower-cased, trailing dot dropped, dots as dashes: `example.com` → `example-com`, the DNSZone object name), `records` (needs `zone`) | `dns_zones` → `/dns/zones`; `dns_zone` → `/dns/zones/{name}`; `dns_records` → `/dns/zones/{name}/records` |
 | `list_audit_events` | `limit`, `before` | `audit` → `/admin/audit` |
@@ -162,7 +181,7 @@ View rules (`internal/panel/views.go`):
 
 - Every request is a `GET` to the Gameplane API, with `Authorization: Bearer <token>`, an `X-Gameplane-MCP-Session` header (random per process), and `Accept: application/json`. `cluster=<id>` is added to the query whenever the target names one.
 - Kind to path: GameServer `servers`, GameTemplate `templates`, Backup `backups`, BackupSchedule `schedules`, Restore `restores`, Module `modules`, ModuleSource `modules/sources` (list-only; `GetCRD` lists and matches by name). Unknown kinds return an error listing the known kinds.
-- Namespaced kinds: GameServer, Backup, BackupSchedule, Restore. An empty namespace on a namespaced kind loops over `/namespaces` for the selected cluster. The same loop runs for pods and events with no namespace and no `server`. A namespace that answers 403 or 404 in that loop is skipped, like break-glass mode, and the list's resource version reads `skipped namespaces: <names>`; in a cross-cluster list these become `<cluster>/<namespace>` after any `unavailable clusters` notice, joined by `; `. For GameServer, a 403 on that namespace listing falls back to `/users/me/servers`, filtered to the namespace when one is given.
+- Namespaced kinds: GameServer, Backup, BackupSchedule, Restore. An empty namespace on a namespaced kind loops over `/namespaces` for the selected cluster. The same loop runs for pods and events with no namespace and no `server`. A namespace that answers 403 or 404 in that loop is skipped, like break-glass mode, and the list's resource version reads `skipped namespaces: <names>`; in a cross-cluster list these become `<cluster>/<namespace>` after any `unavailable clusters` notice, joined by `; `. For GameServer, a 403 on that namespace listing falls back to `/users/me/servers`, filtered to the namespace when one is given. A 403 on the GameServer list of one namespace, named or in the loop, falls back the same way, so that namespace is not reported as skipped.
 - The API's CRD list routes ignore `labelSelector`. `ListCRD` still sends it, then keeps only the items whose labels match (`internal/panel/selector.go`). A selector that does not parse is an error before any request. An empty one filters nothing, and any notice on the list is kept.
 - Pods and events: `/pods`, `/servers/{name}/pods`, `/pods/{name}`, `/kube-events`, and `/servers/{name}/events`. The last returns rows that are converted to `corev1.Event`. With a `server` argument and no namespace, the server routes are called once without a namespace, so the API uses its default games namespace; pass `namespace` for a server in another managed namespace.
 - `/kube-events` returns at most the newest 100 events of a namespace, with `truncated` and `total`. When `truncated` is true the list's resource version reads `events cut by the API: <namespace> (<returned> of <total>)`, one entry per cut namespace, separated by `, `. In a cross-cluster list the entries become `<cluster>/<namespace> (…)`. This notice comes after `unavailable clusters` and `skipped namespaces`, joined by `; ` (`internal/panel/notices.go`).
@@ -204,7 +223,7 @@ The read-only guarantee rests on layered enforcement: the handler boundary (meth
 - The ServiceAccount (`gameplane-mcp-server`) is bound to these grants. Any write is rejected by the API server with 403 Forbidden, whatever code issues it.
 - A standalone run against a kubeconfig has that kubeconfig user's permissions instead.
 
-**Per-user — Gameplane API (authoritative)**: the process holds no Kubernetes permissions. The API applies the token user's roles, namespace grants and per-cluster grants. Its MCP-token guard accepts only `GET` on a fixed route list. The panel client's own `GET`-only rule is a defence in depth on top of that.
+**Per-user — Gameplane API (authoritative)**: the process holds no Kubernetes permissions. The API applies the token user's roles, namespace grants and per-cluster grants. Its MCP-token guard accepts only `GET` and `HEAD` on a fixed route list. This server itself only sends `GET`. The panel client's own `GET`-only rule is a defence in depth on top of that.
 
 ### 3. Break-glass namespace allow-list
 
@@ -243,17 +262,17 @@ These tests are **visible guarantees** (for auditing), not enforcement. The meth
 
 From `go.mod`:
 
-| Dependency | Version | Purpose |
-|---|---|---|
-| `github.com/modelcontextprotocol/go-sdk` | v1.8.0 | MCP protocol implementation (Server, tools, stdio transport) |
-| `k8s.io/api` | v0.37.0 | Kubernetes API types (corev1) |
-| `k8s.io/apimachinery` | v0.37.0 | Kubernetes meta types, label/field selectors, unstructured objects |
-| `k8s.io/client-go` | v0.37.0 | Kubernetes typed clientset, dynamic client, rest.Config |
-| `sigs.k8s.io/controller-runtime` | v0.25.1 | `ctrl.GetConfig()` for kubeconfig loading |
+| Dependency | Purpose |
+|---|---|
+| `github.com/modelcontextprotocol/go-sdk` | MCP protocol implementation (Server, tools, stdio transport) |
+| `k8s.io/api` | Kubernetes API types (corev1) |
+| `k8s.io/apimachinery` | Kubernetes meta types, label/field selectors, unstructured objects |
+| `k8s.io/client-go` | Kubernetes typed clientset, dynamic client, rest.Config |
+| `sigs.k8s.io/controller-runtime` | `ctrl.GetConfig()` for kubeconfig loading |
 
-The per-user client uses only the standard library (`net/http`, `crypto/tls`, `crypto/x509`).
+Versions live in `go.mod`. Dependabot in this repository proposes updates.
 
-**Why these versions?** Kept in step with the Gameplane operator's Kubernetes dependencies; Dependabot in this repository proposes updates.
+The per-user client uses only the standard library for HTTP and TLS (`net/http`, `crypto/tls`, `crypto/x509`).
 
 ## Security considerations
 
@@ -271,20 +290,30 @@ The per-user client uses only the standard library (`net/http`, `crypto/tls`, `c
 
 - **Threshold**: 70% (from `.testcoverage.yml`).
 - **Measured against**: package-level aggregate (not per-file).
-- **What's covered**: tool registration, read-only invariant tripwires, CRD/Pod/Event/log helpers against fake clientsets (break-glass), namespace allow-list behaviour, the per-user HTTP client against `httptest` servers, cross-cluster fan-out, propose_fix heuristic advice text.
-- **Uncovered**: main()/run() process wiring (signal handling, stdio transport) — not unit-testable.
+- **What's covered**: tool registration, read-only invariant tripwires, CRD/Pod/Event/log helpers against fake clientsets (break-glass), namespace allow-list behaviour, the per-user HTTP client, its fixed views and cross-cluster fan-out against `httptest` servers, propose_fix heuristic advice text.
+- **Uncovered**: `main()` and most of `runServe` (signal handling, stdio transport), which is process wiring.
 
 ### Test files
 
-- `main_test.go` — tool registration, registry, read-only tripwires, idle/serve wiring.
+- `main_test.go` — tool registration, registry, read-only tripwires, `idle` cancellation, managedFields stripping, event sorting and truncation, propose_fix.
+- `main_serve_test.go` — `serve` refuses to start with a token and no panel URL.
+- `security_roundtrip_test.go` — the get and list tools return `spec.security` and `status.security` unredacted.
+- `fixadvice_test.go` — `oom` matches only as a whole word; the image pull advice does not mention netguard.
+- `cut_events_test.go` — `list_events` keeps the `events cut by the API` notice, whether or not it cuts the list itself.
 - `panel_invariants_test.go` — panel method-set tripwire and interface assertions.
 - `internal/kube/allowlist_test.go` — out-of-scope namespace per method returns `ErrNamespaceNotInScope`; empty namespace merges only allowed namespaces; `Target.Cluster` set returns `errClusterNotAvailable`; `ParseNamespaces` normalises input; no allow-list lists across all namespaces.
-- `internal/kube/client_test.go`, `log_tail_test.go` — break-glass client against fake clientsets; log tail helpers.
+- `internal/kube/client_test.go` — break-glass client against fake clientsets.
+- `internal/kube/log_tail_test.go` — the newest 256 KiB are kept whatever the size or chunking, the buffer stays bounded, and a broken stream is an error.
+- `internal/kube/log_tail_rune_test.go` — a cut log starts on a rune boundary; output that is not UTF-8 loses at most three bytes.
 - `internal/panel/client_test.go` — each reader method's path and query; bearer and session headers; GET only; 401/403/404 messages; token absent from errors; server event conversion; GameServer 403 fallback to `/users/me/servers`; `New` URL and token validation; log tail clamp and system-logs routing; server-required error.
 - `internal/panel/fanout_test.go` — two clusters merged and annotated; a 500 cluster listed as unavailable; a 403 cluster skipped silently; explicit `cluster` gives a single request with no `/clusters` call.
 - `internal/panel/deadline_test.go` — a cancelled fan-out returns the context error; `previous=true` on a system pod is refused with no request; on a game pod without `server` it still gets the server-required error.
 - `list_cap_test.go` — `list_pods` and `list_gameplane_resources` cut at 500 items with the notice (a merged-list notice kept, a real resource version replaced); smaller lists unchanged.
 - `internal/panel/skip_namespace_test.go` — a forbidden namespace is skipped and named, per cluster in a fan-out.
+- `internal/panel/crd_selector_test.go` — `labelSelector` filters CRD lists (one namespace, namespace loop, every cluster); notices kept; a malformed selector sends no request.
+- `internal/panel/server_selector_test.go` — with `server`, pods are filtered by `labelSelector` and `fieldSelector` on events is refused with no request.
+- `internal/panel/cut_events_test.go` — events the API cut are reported with counts, next to skipped namespaces and unavailable clusters.
+- `internal/panel/hardening_test.go` — a redirect is returned as an API error and not followed; `keepNewestLog` keeps the newest bytes on a rune boundary.
 - `internal/kube/paging_test.go` — a short page with a `continue` token is followed, in one namespace and across the allow-list.
 - `internal/kube/list_limit_test.go` — pod and CRD lists send `Limit` 501; event lists send none and, with an allow-list, read every namespace (501 older events in one namespace, the newest in the next).
 - `deadline_test.go` — the call deadline applies to `tools/call` only; event truncation keeps a `skipped namespaces` notice.

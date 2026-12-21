@@ -11,10 +11,8 @@ data that exists only behind the Gameplane API: live server status, players,
 mods, log history, cluster and fleet views, backup destinations, DNS zones,
 the audit log, roles and users.
 
-This repository is checked out as the `mcp-server/` submodule of
-[GameplanePanel/Gameplane](https://github.com/GameplanePanel/Gameplane), which
-builds and ships the image and Helm chart (`mcpServer.enabled`). Lint, tests,
-coverage and govulncheck for this module run in this repository's own CI.
+Gameplane builds and ships the image and Helm chart (`mcpServer.enabled`). Lint,
+tests, coverage and govulncheck for this module run in this repository's own CI.
 
 ## Two modes
 
@@ -133,7 +131,8 @@ is a hard invariant, held by two layers:
      [RBAC scope](#rbac-scope). There is no `create`/`update`/`patch`/`delete`
      verb anywhere in them. This is the **authoritative** layer for break-glass.
    - **Per-user**: the process holds no Kubernetes permissions. The Gameplane
-     API applies the user's roles, and it accepts only `GET` from an MCP token.
+     API applies the user's roles, and it accepts only `GET` and `HEAD` from an
+     MCP token. This server itself only sends `GET`.
 
    In both modes the API server or the Gameplane API rejects a write, whatever
    client makes it. A standalone run against a kubeconfig has that kubeconfig
@@ -186,7 +185,8 @@ These read Gameplane API routes that have no Kubernetes equivalent. Each is
 one `GET` as the token's user, so the panel's own permission checks decide
 what comes back (a tool marked *admin* returns "permission denied" for a user
 without that permission). The tools that read one cluster take an optional
-`cluster` (empty: the local cluster); `whoami`, `list_clusters`, the audit,
+`cluster` (empty: the local cluster; for `get_fleet`, every cluster you may
+read); `whoami`, `list_clusters`, the audit,
 role and user tools and `get_installation` are panel-wide and take none.
 Server tools also take the server `name` and an optional `namespace` (empty:
 the panel's default games namespace). JSON responses are returned indented.
@@ -209,7 +209,7 @@ the game over RCON.
 | `get_server_log_history` | `source`: `game` (default) or `pod`, a page at a time; `before`: the cursor returned with the previous page (`/servers/{name}/logs/history`, `/servers/{name}/logs/pod/history`) |
 | `list_captures` | Network capture metadata, never capture files (`/servers/{name}:captures`) |
 | `get_cluster_overview` | `part`: `view` (default; nodes), `info` (versions) or `stats` (capacity) (`/cluster[/info\|/stats]`) |
-| `get_fleet` | `part`: `inventory` (default) or `placements`; `limit`, and `namespace` for placements only (`/fleet/inventory`, `/fleet/placements`) |
+| `get_fleet` | `part`: `inventory` (default) or `placements`; `limit`, `cluster` (empty: every cluster you may read), and `namespace` for placements only (`/fleet/inventory`, `/fleet/placements`) |
 | `list_backup_destinations` | All destinations, or one by `name`, in `namespace` (`/backup-destinations[/{name}]`) |
 | `list_dns_zones` | All zones, one `zone` (domain such as `example.com`, or object name `example-com`), or its `records` (`/dns/zones[/{name}[/records]]`) |
 | `list_audit_events` | *Admin.* Audit log entries, newest first; `limit`, `before` (`/admin/audit`) |
@@ -232,10 +232,19 @@ during a list is reported in the response: its `metadata.resourceVersion`
 (or the list's `resourceVersion`) reads `unavailable clusters: <ids>`. Clusters
 that return 403 or 404 are skipped silently.
 
+When a list covers several namespaces, one that returns 403 or 404 is left out
+and the same field reads `skipped namespaces: <names>` (`<cluster>/<namespace>`
+in a list that covers every cluster). Break-glass mode reports skipped
+namespaces of its allow-list the same way.
+
 The Gameplane API returns at most the newest 100 events of a namespace. When it
 cut a `list_events` answer, the same field reads `events cut by the API:
 games (100 of 342)`, with `<cluster>/<namespace>` in a list that covers every
 cluster. Notices of different kinds are joined by `; `.
+
+One tool call may take at most 2 minutes, and one request to the Gameplane API
+or the Kubernetes API at most 30 seconds. A call that runs out of time returns
+an error.
 
 Example: `get_gameplane_resource` with `{"kind": "GameServer", "namespace": "games", "name": "my-server"}` returns the object as stored, including `spec.security` (the per-server uid/gid overrides) and `status.security` (the desired and applied security read model). Only `metadata.managedFields` is removed; no security field is redacted.
 
@@ -259,6 +268,9 @@ there is no network port to expose) and a dedicated ServiceAccount. It runs
 break-glass mode: `serve` reads the local cluster with that ServiceAccount.
 The chart does not grant cluster-wide reads of pods, events or pod logs. See
 [RBAC scope](#rbac-scope).
+
+The chart renders nothing for the MCP server when `api.standalone=true`. Use
+[per-user mode](#per-user-mode-recommended) with a standalone panel.
 
 ```yaml
 mcpServer:
@@ -315,8 +327,13 @@ from the response to reduce payload size (~33% of unstripped responses). This
 field carries an audit trail of every manager that has written to the object;
 it is rarely needed for debugging and wastes LLM context tokens.
 
+`list_pods` and `list_gameplane_resources` return at most 500 items. A cut list
+says so in `metadata.resourceVersion`: `truncated (showing the first 500 of N
+items read; narrow with cluster, namespace or labelSelector)`.
+
 `list_events` additionally bounds responses to the most-recent 100 events
-(sorted by `lastTimestamp`, falling back to `eventTime`, newest first). When more events exist in the
+(sorted by `lastTimestamp`, falling back to `eventTime`, then
+`creationTimestamp`, newest first). When more events exist in the
 cluster than can fit in 100, the response's `metadata.resourceVersion` field
 is set to a truncation notice (e.g. `"truncated (showing newest 100 of 342
 events)"`). This prevents large event logs from exhausting the LLM context.
