@@ -28,7 +28,7 @@
 //     charts/gameplane/templates/mcp-server.yaml. In per-user mode the process
 //     holds no Kubernetes permissions at all: the Gameplane API applies the
 //     token's user, namespace and per-cluster grants, and accepts only GET
-//     from the MCP token. The API server (or the Gameplane API) rejects a
+//     and HEAD from the MCP token. The API server (or the Gameplane API) rejects a
 //     write whatever client makes it.
 //
 // A third, cosmetic layer: every tool this server installs (tools.go)
@@ -214,8 +214,8 @@ func newMCPServer(c reader.Reader) *mcp.Server {
 			"server status, players, mods, log history, cluster and fleet views, backup " +
 			"destinations, DNS zones, audit log, roles, users) read panel data that has " +
 			"no Kubernetes equivalent. In break-glass mode reads go to the local " +
-			"cluster's Gameplane namespaces only, and the panel-only tools answer " +
-			"\"per-user mode only\".",
+			"cluster (limited to the GAMEPLANE_MCP_NAMESPACES allow-list when set), " +
+			"and the panel-only tools answer \"per-user mode only\".",
 	})
 	server.AddReceivingMiddleware(toolCallDeadline(toolCallTimeout))
 	registerTools(server, c)

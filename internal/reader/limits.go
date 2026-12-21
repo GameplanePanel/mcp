@@ -24,9 +24,9 @@ const (
 	// UnavailableClustersPrefix starts the resource version the per-user
 	// reader sets on a merged list when some clusters could not be read.
 	UnavailableClustersPrefix = "unavailable clusters: "
-	// SkippedNamespacesPrefix starts the resource version the break-glass
-	// reader sets on a merged list when some allow-listed namespaces were
-	// absent or forbidden.
+	// SkippedNamespacesPrefix starts the resource version either reader sets
+	// on a merged list when some namespaces were absent or forbidden: allow-listed
+	// ones in break-glass mode, the cluster's visible ones in per-user mode.
 	SkippedNamespacesPrefix = "skipped namespaces: "
 	// CutEventsPrefix starts the notice the per-user reader sets on an event
 	// list when the API returned only the newest part of a namespace's
