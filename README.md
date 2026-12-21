@@ -171,6 +171,10 @@ Every tool except `propose_fix` also takes these optional arguments:
   server pods. Without it, logs are readable only for the API and operator
   system pods.
 
+In per-user mode this server applies `labelSelector` to the objects returned by
+`list_gameplane_resources` itself, because the Gameplane API ignores it on those
+routes. A selector that does not parse is an error and no request is sent.
+
 `propose_fix` accepts `cluster` but not `server`. Its reads follow the same
 rules as the get tools.
 

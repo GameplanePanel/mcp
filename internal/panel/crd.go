@@ -87,16 +87,27 @@ func (c *Client) namespaces(ctx context.Context) ([]string, error) {
 }
 
 // ListCRD lists objects of kind. With no cluster in the context it fans out
-// across every registered cluster.
+// across every registered cluster. The API's CRD list routes ignore
+// labelSelector, so it is applied here to the items they return.
 func (c *Client) ListCRD(ctx context.Context, kind, namespace, labelSelector string) (*unstructured.UnstructuredList, error) {
 	k, err := lookupKind(kind)
 	if err != nil {
 		return nil, err
 	}
-	if reader.TargetFrom(ctx).Cluster != "" {
-		return c.listCRDLocal(ctx, k, namespace, labelSelector)
+	sel, err := parseSelector(labelSelector)
+	if err != nil {
+		return nil, err
 	}
-	return c.listCRDAcross(ctx, k, namespace, labelSelector)
+	list := c.listCRDAcross
+	if reader.TargetFrom(ctx).Cluster != "" {
+		list = c.listCRDLocal
+	}
+	out, err := list(ctx, k, namespace, labelSelector)
+	if err != nil {
+		return nil, err
+	}
+	out.Items = selectItems(out.Items, sel, func(it *unstructured.Unstructured) map[string]string { return it.GetLabels() })
+	return out, nil
 }
 
 // listCRDLocal lists kind in the selected cluster. A namespaced kind with no

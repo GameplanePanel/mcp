@@ -56,6 +56,7 @@ mcp-server/
 ├── internal/panel/
 │   ├── client.go             # Per-user Client; New; single GET request helper (get); APIError
 │   ├── crd.go                # Kind→path table; CRD list (per namespace, GameServer fallback) and get
+│   ├── selector.go           # Label selector parsing and client-side filtering
 │   ├── pods.go               # Pod list and get
 │   ├── events.go             # Event list; /servers/{name}/events row conversion
 │   ├── logs.go               # Pod logs (server route, system-logs routes); 256 KiB newest-bytes bound
@@ -161,6 +162,7 @@ View rules (`internal/panel/views.go`):
 - Every request is a `GET` to the Gameplane API, with `Authorization: Bearer <token>`, an `X-Gameplane-MCP-Session` header (random per process), and `Accept: application/json`. `cluster=<id>` is added to the query whenever the target names one.
 - Kind to path: GameServer `servers`, GameTemplate `templates`, Backup `backups`, BackupSchedule `schedules`, Restore `restores`, Module `modules`, ModuleSource `modules/sources` (list-only; `GetCRD` lists and matches by name). Unknown kinds return an error listing the known kinds.
 - Namespaced kinds: GameServer, Backup, BackupSchedule, Restore. An empty namespace on a namespaced kind loops over `/namespaces` for the selected cluster. The same loop runs for pods and events with no namespace and no `server`. A namespace that answers 403 or 404 in that loop is skipped, like break-glass mode, and the list's resource version reads `skipped namespaces: <names>`; in a cross-cluster list these become `<cluster>/<namespace>` after any `unavailable clusters` notice, joined by `; `. For GameServer, a 403 on that namespace listing falls back to `/users/me/servers`, filtered to the namespace when one is given.
+- The API's CRD list routes ignore `labelSelector`. `ListCRD` still sends it, then keeps only the items whose labels match (`internal/panel/selector.go`). A selector that does not parse is an error before any request. An empty one filters nothing, and any notice on the list is kept.
 - Pods and events: `/pods`, `/servers/{name}/pods`, `/pods/{name}`, `/kube-events`, and `/servers/{name}/events`. The last returns rows that are converted to `corev1.Event`. With a `server` argument and no namespace, the server routes are called once without a namespace, so the API uses its default games namespace; pass `namespace` for a server in another managed namespace.
 - Non-2xx responses become `*APIError{Status, Path, Message}`. Message is the body trimmed to 300 bytes, with the token redacted if echoed. 401 reads "not authenticated: the MCP token is missing, expired or revoked"; 403 and 404 prefix the message with "permission denied" and "not found"; other statuses use the generic form.
 - Responses are capped at 32 MiB.
