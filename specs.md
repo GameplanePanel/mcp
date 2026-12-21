@@ -50,6 +50,9 @@ mcp-server/
 ├── main_serve_test.go        # serve refuses a token without a panel URL
 ├── security_roundtrip_test.go # GameServer security fields returned unredacted
 ├── cut_events_test.go        # Cut-events notice kept by list_events
+├── list_continue_test.go     # Cut list carries no continue token
+├── redact_url_test.go        # Panel URL redaction for logs
+├── serve_panel_url_test.go   # serve refuses a bad panel URL
 ├── fixadvice_test.go         # OOM whole-word match; image pull advice
 ├── internal/reader/
 │   ├── reader.go             # Reader interface (six read methods); ViewReader (ReadView); Target and WithTarget/TargetFrom context helpers
@@ -62,6 +65,7 @@ mcp-server/
 │   ├── list_limit_test.go    # List limit of 501 for pods and CRDs, none for events
 │   ├── log_tail_test.go      # Newest bytes kept, bounded buffer, stream errors
 │   ├── log_tail_rune_test.go # Cut log starts on a rune boundary
+│   ├── paging_error_test.go  # Error on a later page returned
 │   └── paging_test.go        # Continue tokens followed
 ├── internal/panel/
 │   ├── client.go             # Per-user Client; New; single GET request helper (get); APIError
@@ -79,6 +83,7 @@ mcp-server/
 │   ├── crd_selector_test.go  # labelSelector applied to CRD lists
 │   ├── server_selector_test.go # Selectors with a server target
 │   ├── cut_events_test.go    # Notice for events the API cut
+│   ├── missing_source_test.go # Missing ModuleSource is a 404
 │   ├── hardening_test.go     # Redirects not followed; log trimming
 │   ├── deadline_test.go      # Cancelled fan-out error; previous logs refused for system pods
 │   ├── views_test.go         # Pinned view table, excluded routes, ReadView path/query/validation
@@ -297,6 +302,9 @@ The per-user client uses only the standard library for HTTP and TLS (`net/http`,
 
 - `main_test.go` — tool registration, registry, read-only tripwires, `idle` cancellation, managedFields stripping, event sorting and truncation, propose_fix.
 - `main_serve_test.go` — `serve` refuses to start with a token and no panel URL.
+- `serve_panel_url_test.go` — `serve` returns an error without the token for a panel URL it refuses.
+- `redact_url_test.go` — the logged panel URL has no credentials, query or fragment.
+- `list_continue_test.go` — a break-glass list cut to 500 items carries no `continue` token.
 - `security_roundtrip_test.go` — the get and list tools return `spec.security` and `status.security` unredacted.
 - `fixadvice_test.go` — `oom` matches only as a whole word; the image pull advice does not mention netguard.
 - `cut_events_test.go` — `list_events` keeps the `events cut by the API` notice, whether or not it cuts the list itself.
@@ -313,8 +321,10 @@ The per-user client uses only the standard library for HTTP and TLS (`net/http`,
 - `internal/panel/crd_selector_test.go` — `labelSelector` filters CRD lists (one namespace, namespace loop, every cluster); notices kept; a malformed selector sends no request.
 - `internal/panel/server_selector_test.go` — with `server`, pods are filtered by `labelSelector` and `fieldSelector` on events is refused with no request.
 - `internal/panel/cut_events_test.go` — events the API cut are reported with counts, next to skipped namespaces and unavailable clusters.
+- `internal/panel/missing_source_test.go` — getting a ModuleSource that does not exist returns a 404 `APIError`.
 - `internal/panel/hardening_test.go` — a redirect is returned as an API error and not followed; `keepNewestLog` keeps the newest bytes on a rune boundary.
 - `internal/kube/paging_test.go` — a short page with a `continue` token is followed, in one namespace and across the allow-list.
+- `internal/kube/paging_error_test.go` — an error on the second page is returned, not a short list.
 - `internal/kube/list_limit_test.go` — pod and CRD lists send `Limit` 501; event lists send none and, with an allow-list, read every namespace (501 older events in one namespace, the newest in the next).
 - `deadline_test.go` — the call deadline applies to `tools/call` only; event truncation keeps a `skipped namespaces` notice.
 - `internal/panel/source_test.go` — source-level GET-only tripwire.
