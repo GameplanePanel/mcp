@@ -159,27 +159,25 @@ func (c *Client) listCRDIn(ctx context.Context, k kindInfo, ns, sel string) (*un
 
 // eachNamespace lists each namespace in order and concatenates the items.
 // A namespace that answers 403 or 404 is skipped, as break-glass mode skips
-// one it may not read, and the returned resource version names the skipped
-// ones ("" when none was). Any other error stops the loop and is returned.
-func eachNamespace[L any, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, string, error) {
+// one it may not read. The returned resource version names the skipped ones
+// and keeps any notice on the namespaces' own lists ("" when there is
+// neither). Any other error stops the loop and is returned.
+func eachNamespace[L versioned, I any](namespaces []string, list func(ns string) (L, error), items func(L) []I) ([]I, string, error) {
 	var out []I
-	var skipped []string
+	var notices listNotices
 	for _, n := range namespaces {
 		l, err := list(n)
 		if err != nil {
 			if isSkippedStatus(err) {
-				skipped = append(skipped, n)
+				notices.skipped = append(notices.skipped, n)
 				continue
 			}
 			return nil, "", err
 		}
 		out = append(out, items(l)...)
+		notices.add(l.GetResourceVersion(), "")
 	}
-	rv := ""
-	if len(skipped) > 0 {
-		rv = reader.SkippedNamespacesPrefix + strings.Join(skipped, ", ")
-	}
-	return out, rv, nil
+	return out, notices.resourceVersion(), nil
 }
 
 // ownServers reads /users/me/servers and keeps only the items in ns when ns

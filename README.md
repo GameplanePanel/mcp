@@ -232,6 +232,11 @@ during a list is reported in the response: its `metadata.resourceVersion`
 (or the list's `resourceVersion`) reads `unavailable clusters: <ids>`. Clusters
 that return 403 or 404 are skipped silently.
 
+The Gameplane API returns at most the newest 100 events of a namespace. When it
+cut a `list_events` answer, the same field reads `events cut by the API:
+games (100 of 342)`, with `<cluster>/<namespace>` in a list that covers every
+cluster. Notices of different kinds are joined by `; `.
+
 Example: `get_gameplane_resource` with `{"kind": "GameServer", "namespace": "games", "name": "my-server"}` returns the object as stored, including `spec.security` (the per-server uid/gid overrides) and `status.security` (the desired and applied security read model). Only `metadata.managedFields` is removed; no security field is redacted.
 
 ## Transport: stdio only, no network port

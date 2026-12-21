@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -25,6 +26,15 @@ type serverEvent struct {
 	Source  string `json:"source"`
 	Object  string `json:"object"`
 	Count   int32  `json:"count"`
+}
+
+// kubeEvents is the /kube-events answer. The API returns only the newest
+// events of a namespace: Truncated says it left some out, Total how many there
+// were.
+type kubeEvents struct {
+	corev1.EventList
+	Truncated bool `json:"truncated"`
+	Total     int  `json:"total"`
 }
 
 // toEvent converts a server event row to a corev1.Event. A malformed time
@@ -107,9 +117,12 @@ func (c *Client) eventsIn(ctx context.Context, ns, fsel string) (*corev1.EventLi
 	if fsel != "" {
 		q.Set("fieldSelector", fsel)
 	}
-	out := &corev1.EventList{}
-	if err := c.get(ctx, "/kube-events", q, out); err != nil {
+	var out kubeEvents
+	if err := c.get(ctx, "/kube-events", q, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	if out.Truncated {
+		out.ResourceVersion = fmt.Sprintf("%s%s (%d of %d)", reader.CutEventsPrefix, ns, len(out.Items), out.Total)
+	}
+	return &out.EventList, nil
 }

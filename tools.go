@@ -139,7 +139,7 @@ func listResourcesHandler(c reader.Reader) mcp.ToolHandlerFor[listResourcesInput
 func truncatedListNotice(n int, rv string) string {
 	notice := fmt.Sprintf("truncated (showing the first %d of %d items read; narrow with cluster, namespace or labelSelector)", reader.MaxListItems, n)
 	if reader.IsListNotice(rv) {
-		notice += "; " + rv
+		notice += reader.NoticeSeparator + rv
 	}
 	return notice
 }
@@ -266,8 +266,8 @@ func filterEventsByLabel(list *corev1.EventList, selector string) (*corev1.Event
 // bounds the list to maxListEvents. If the list is truncated, it mutates
 // the list metadata to include a truncation notice in the resourceVersion
 // field, since MCP text responses don't have a structured place for metadata.
-// An existing unavailable-clusters or skipped-namespaces notice is kept after
-// the truncation notice.
+// An existing reader notice (reader.IsListNotice) is kept after the truncation
+// notice, and stays as it is on a list that is not truncated here.
 // Returns a DeepCopy to avoid mutating the input.
 func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 	out := list.DeepCopy()
@@ -283,7 +283,7 @@ func boundAndSortEvents(list *corev1.EventList) *corev1.EventList {
 		out.Items = out.Items[:maxListEvents]
 		notice := fmt.Sprintf("truncated (showing newest %d of %d events)", maxListEvents, len(list.Items))
 		if reader.IsListNotice(list.ResourceVersion) {
-			notice += "; " + list.ResourceVersion
+			notice += reader.NoticeSeparator + list.ResourceVersion
 		}
 		out.ResourceVersion = notice
 	}

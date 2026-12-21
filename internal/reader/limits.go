@@ -28,13 +28,21 @@ const (
 	// reader sets on a merged list when some allow-listed namespaces were
 	// absent or forbidden.
 	SkippedNamespacesPrefix = "skipped namespaces: "
+	// CutEventsPrefix starts the notice the per-user reader sets on an event
+	// list when the API returned only the newest part of a namespace's
+	// events. Each entry reads "<namespace> (<returned> of <total>)".
+	CutEventsPrefix = "events cut by the API: "
+	// NoticeSeparator joins notices of different kinds on one list.
+	NoticeSeparator = "; "
 )
 
 // IsListNotice reports whether rv is a notice a reader set on a merged list
-// (unavailable clusters, skipped namespaces) rather than a real resource
-// version.
+// (unavailable clusters, skipped namespaces, cut events) rather than a real
+// resource version.
 func IsListNotice(rv string) bool {
-	return strings.HasPrefix(rv, UnavailableClustersPrefix) || strings.HasPrefix(rv, SkippedNamespacesPrefix)
+	return strings.HasPrefix(rv, UnavailableClustersPrefix) ||
+		strings.HasPrefix(rv, SkippedNamespacesPrefix) ||
+		strings.HasPrefix(rv, CutEventsPrefix)
 }
 
 // ClampTailLines applies DefaultTailLines to a tail of zero or less and caps

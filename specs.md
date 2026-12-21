@@ -60,7 +60,8 @@ mcp-server/
 │   ├── pods.go               # Pod list and get
 │   ├── events.go             # Event list; /servers/{name}/events row conversion
 │   ├── logs.go               # Pod logs (server route, system-logs routes); 256 KiB newest-bytes bound
-│   ├── fanout.go             # Cross-cluster fan-out for list calls; cluster annotation; unavailable-cluster notice
+│   ├── fanout.go             # Cross-cluster fan-out for list calls; cluster annotation
+│   ├── notices.go            # Notices on merged lists: unavailable clusters, skipped namespaces, cut events
 │   ├── views.go              # Fixed view table (name → GET route + allowed query keys); ReadView; argument validation
 │   ├── client_test.go        # httptest-based path, header, error and conversion tests
 │   ├── fanout_test.go        # Fan-out merge, unavailable and skipped-cluster tests
@@ -155,7 +156,7 @@ View rules (`internal/panel/views.go`):
 - `Reader` interface: `ListCRD`, `GetCRD`, `ListPods`, `GetPod`, `ListEvents`, `PodLogs`. Implemented by `*kube.Client` and `*panel.Client`. Both satisfy it, checked by `var _` assertions and `TestReadersImplementInterface`.
 - `ViewReader` interface: `ReadView(ctx, view, pathArgs, query) (string, error)`. Implemented by `*panel.Client` only; the panel-only tools type-assert the `Reader` they hold to it.
 - `Target{Cluster, Server}` travels in the context (`WithTarget` / `TargetFrom`, unexported context key). Each tool handler sets it from its input before calling the reader.
-- `limits.go` holds what both readers share, so the two modes bound and label output the same way: the log tail default (200), cap (5000, `ClampTailLines`), the 256 KiB log bound and its truncation notice, the 500-item list cap, and the `unavailable clusters: ` and `skipped namespaces: ` resource-version prefixes (`IsListNotice`).
+- `limits.go` holds what both readers share, so the two modes bound and label output the same way: the log tail default (200), cap (5000, `ClampTailLines`), the 256 KiB log bound and its truncation notice, the 500-item list cap, and the `unavailable clusters: `, `skipped namespaces: ` and `events cut by the API: ` resource-version prefixes (`IsListNotice`).
 
 ### Per-user API contract (`internal/panel`)
 
@@ -164,6 +165,7 @@ View rules (`internal/panel/views.go`):
 - Namespaced kinds: GameServer, Backup, BackupSchedule, Restore. An empty namespace on a namespaced kind loops over `/namespaces` for the selected cluster. The same loop runs for pods and events with no namespace and no `server`. A namespace that answers 403 or 404 in that loop is skipped, like break-glass mode, and the list's resource version reads `skipped namespaces: <names>`; in a cross-cluster list these become `<cluster>/<namespace>` after any `unavailable clusters` notice, joined by `; `. For GameServer, a 403 on that namespace listing falls back to `/users/me/servers`, filtered to the namespace when one is given.
 - The API's CRD list routes ignore `labelSelector`. `ListCRD` still sends it, then keeps only the items whose labels match (`internal/panel/selector.go`). A selector that does not parse is an error before any request. An empty one filters nothing, and any notice on the list is kept.
 - Pods and events: `/pods`, `/servers/{name}/pods`, `/pods/{name}`, `/kube-events`, and `/servers/{name}/events`. The last returns rows that are converted to `corev1.Event`. With a `server` argument and no namespace, the server routes are called once without a namespace, so the API uses its default games namespace; pass `namespace` for a server in another managed namespace.
+- `/kube-events` returns at most the newest 100 events of a namespace, with `truncated` and `total`. When `truncated` is true the list's resource version reads `events cut by the API: <namespace> (<returned> of <total>)`, one entry per cut namespace, separated by `, `. In a cross-cluster list the entries become `<cluster>/<namespace> (…)`. This notice comes after `unavailable clusters` and `skipped namespaces`, joined by `; ` (`internal/panel/notices.go`).
 - Non-2xx responses become `*APIError{Status, Path, Message}`. Message is the body trimmed to 300 bytes, with the token redacted if echoed. 401 reads "not authenticated: the MCP token is missing, expired or revoked"; 403 and 404 prefix the message with "permission denied" and "not found"; other statuses use the generic form.
 - Responses are capped at 32 MiB.
 - Redirects are not followed. The client's `CheckRedirect` returns `http.ErrUseLastResponse`, so a 3xx comes back as an `*APIError`. The API never redirects these GETs, and following one could resend the bearer token to another scheme or path.
@@ -173,7 +175,7 @@ View rules (`internal/panel/views.go`):
 
 Every `tools/call` request runs under a 2-minute deadline (`toolCallTimeout`, receiving middleware `toolCallDeadline` in `main.go`). Single requests have their own limits: 30 s per API request in per-user mode, 30 s per Kubernetes request in break-glass mode (`kubeRequestTimeout`, set on the rest config, log reads included), and 10 s per cluster in a fan-out. One call can still chain many requests (one per namespace), hence the overall deadline. When the deadline passes the call returns the context error as a tool error. Other MCP methods (`initialize`, `tools/list`, …) have no deadline.
 
-`list_events` sorts events newest first and keeps at most 100. When it cuts the list, the resource version becomes `truncated (showing newest 100 of N events)`, followed by `; ` and any merged-list notice the reader set (`unavailable clusters: …` or `skipped namespaces: …`), so that warning is not lost.
+`list_events` sorts events newest first and keeps at most 100. When it cuts the list, the resource version becomes `truncated (showing newest 100 of N events)`, followed by `; ` and any merged-list notice the reader set (`unavailable clusters: …`, `skipped namespaces: …` or `events cut by the API: …`), so that warning is not lost. A list that is not cut here keeps the reader's notice as it is.
 
 ### Transport
 
