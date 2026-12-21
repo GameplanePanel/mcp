@@ -22,7 +22,7 @@ It speaks MCP (JSON-RPC 2.0) over stdio, not a network port.
 3. **Index 7 of Gameplane's 12 CRDs** — GameServer, GameTemplate, Backup, BackupSchedule, Restore, Module, ModuleSource (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet), by name and optional label selector.
 4. **Expose core Kubernetes resources** — Pods, Events, and pod logs, scoped to namespace (or all namespaces in the selected scope).
 5. **Select the read scope per call** — an optional `cluster` argument (per-user mode) and `server` argument carried to the readers through `reader.Target` in the request context.
-6. **Generate fix suggestions** — the `propose_fix` tool matches symptoms against heuristic keyword rules and returns suggested diagnostics and remediation steps as plain text.
+6. **Generate fix suggestions** — the `propose_fix` tool matches symptoms against heuristic keyword rules (keywords match anywhere in the text, short ones such as `oom` only as a whole word) and returns suggested diagnostics and remediation steps as plain text.
 7. **Support two subcommands** — `idle` (the default, long-lived Deployment process) and `serve` (per-client MCP session over stdio, in either mode).
 
 ## Non-goals / boundaries
