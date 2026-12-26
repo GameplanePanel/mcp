@@ -2,7 +2,7 @@
 
 > This repository is checked out as the `mcp-server/` submodule of [GameplanePanel/Gameplane](https://github.com/GameplanePanel/Gameplane). Paths such as `docs/`, `operator/`, `api/`, `charts/` and `web/` below refer to that repository.
 
-**Status:** pre-v1 (v0.6.3)  
+**Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/mcp-server`
 
 ## Purpose
@@ -333,7 +333,7 @@ The per-user client uses only the standard library for HTTP and TLS (`net/http`,
 
 ### Test commands
 
-Run from this repository's root (CI runs the same through Gameplane's shared `go-component.yaml` workflow):
+CI runs this from the repository's root through Gameplane's shared `go-component.yaml` workflow; do not run it locally (see [`AGENTS.md`](AGENTS.md)):
 
 ```sh
 go test -race ./...
