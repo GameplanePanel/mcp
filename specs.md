@@ -221,7 +221,7 @@ The read-only guarantee rests on layered enforcement: the handler boundary (meth
 
 ### 2. Backstop
 
-**Break-glass — RBAC (authoritative)**: **Source**: `charts/gameplane/templates/mcp-server.yaml`.
+**Break-glass — RBAC (authoritative)**: **Source**: `charts/gameplane-mcp-server/templates/mcp-server.yaml`.
 
 - Namespaced Roles in the release namespace and in each managed game namespace grant pods, events and `pods/log` reads. In game namespaces they also grant GameServer, Backup, BackupSchedule and Restore reads. A ClusterRole covers only GameTemplate, Module and ModuleSource.
 - Every verb is `get`/`list`/`watch`, except `get` on `pods/log`. No create/update/patch/delete verb appears anywhere.
@@ -285,7 +285,7 @@ The per-user client uses only the standard library for HTTP and TLS (`net/http`,
 2. **Per-user exposure**: the process holds a bearer MCP token (`gpmcp_…`) that carries the user's read access. Anyone with the token can read what that user can. The token is read from the environment only, never logged, and never echoed in errors. Revoke or expire it in the dashboard if it leaks.
 3. **Transport security**: the panel URL must be `https`, except for a loopback host. A private CA is supported with `--panel-ca`. TLS minimum is 1.2.
 4. **No listening port**: No network surface to expose. Reachable only via `kubectl exec` (break-glass) or the MCP host's spawned process (per-user).
-5. **Deployment model**: Opt-in via `mcpServer.enabled=true` in the Helm chart (break-glass). Per-user mode runs wherever the operator chooses, with a token. Admin responsibility to decide if each is acceptable for their cluster.
+5. **Deployment model**: Opt-in: installed with the add-on chart `gameplane-mcp-server` (break-glass). Per-user mode runs wherever the operator chooses, with a token. Admin responsibility to decide if each is acceptable for their cluster.
 6. **See [`docs/security.md`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md)** for the full threat model and per-cluster decisions (especially if cohabiting with unrelated sensitive workloads).
 7. **GameServer security fields**: the generic get and list tools return `spec.security` and `status.security` unredacted, because the only transform is `metadata.managedFields` stripping; `security_roundtrip_test.go` asserts this.
 
@@ -350,6 +350,6 @@ go test -race ./...
 ## References
 
 - **[`README.md`](README.md)** — run instructions, two modes, RBAC scope, transport details, tool descriptions.
-- **`charts/gameplane/templates/mcp-server.yaml`** — Helm template (ServiceAccount, namespaced Roles, ClusterRole, Deployment).
+- **`charts/gameplane-mcp-server/templates/mcp-server.yaml`** — Helm template (ServiceAccount, namespaced Roles, ClusterRole, Deployment).
 - **[`docs/security.md`](https://github.com/GameplanePanel/Gameplane/blob/master/docs/security.md)** — threat model, mcp-server section, admin decision guidance.
 - **Model Context Protocol spec** — https://modelcontextprotocol.io/

@@ -79,7 +79,7 @@ type CRDKind struct {
 // arguments read the same as `kubectl get <kind>`. Scope (namespaced vs
 // cluster-scoped) mirrors the +kubebuilder:resource:scope markers in
 // operator/api/v1alpha1/*_types.go and the RBAC comments in
-// charts/gameplane/templates/mcp-server.yaml.
+// charts/gameplane-mcp-server/templates/mcp-server.yaml.
 var CRDKinds = map[string]CRDKind{
 	"GameServer":     {GVR: gameplaneGroupVersion.WithResource("gameservers"), Namespaced: true},
 	"GameTemplate":   {GVR: gameplaneGroupVersion.WithResource("gametemplates"), Namespaced: false},
