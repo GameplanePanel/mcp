@@ -25,7 +25,7 @@
 //     mcp-server ServiceAccount holds only get/list/watch (plus get on
 //     pods/log), as namespaced Roles in the release namespace and each managed
 //     game namespace plus a ClusterRole for the cluster-scoped kinds — see
-//     charts/gameplane/templates/mcp-server.yaml. In per-user mode the process
+//     charts/gameplane-mcp-server/templates/mcp-server.yaml. In per-user mode the process
 //     holds no Kubernetes permissions at all: the Gameplane API applies the
 //     token's user, namespace and per-cluster grants, and accepts only GET
 //     and HEAD from the MCP token. The API server (or the Gameplane API) rejects a
@@ -39,8 +39,8 @@
 //
 // It speaks MCP (JSON-RPC 2.0) over stdio only — never a network port — and
 // is deliberately standalone (own module, like audit-syslog-bridge and
-// telemetry-receiver) so it can run anywhere: in-cluster via the Helm
-// chart's mcpServer.enabled, or locally against a kubeconfig for a dev
+// telemetry-receiver) so it can run anywhere: in-cluster via the
+// add-on chart gameplane-mcp-server, or locally against a kubeconfig for a dev
 // cluster, or on a laptop against a Gameplane API in per-user mode.
 //
 // Two subcommands:

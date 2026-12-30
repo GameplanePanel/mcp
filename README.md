@@ -11,7 +11,8 @@ data that exists only behind the Gameplane API: live server status, players,
 mods, log history, cluster and fleet views, backup destinations, DNS zones,
 the audit log, roles and users.
 
-Gameplane builds and ships the image and Helm chart (`mcpServer.enabled`). Lint,
+Gameplane builds and ships the image and the add-on Helm chart
+`gameplane-mcp-server`. Lint,
 tests, coverage and govulncheck for this module run in this repository's own CI.
 
 ## Two modes
@@ -124,7 +125,7 @@ is a hard invariant, held by two layers:
    `TestPanelClientHasNoMutatingMethods`, and `internal/panel/source_test.go`,
    which fails if the panel package contains any HTTP method other than GET.
 2. **By RBAC or by the API**:
-   - **Break-glass**: the Helm chart's `mcpServer.enabled` ServiceAccount holds
+   - **Break-glass**: the ServiceAccount of the add-on chart `gameplane-mcp-server` holds
      only `get`/`list`/`watch` (plus `get` on `pods/log`). Those grants are
      namespaced Roles in the release namespace and in each managed game
      namespace, plus a ClusterRole for the cluster-scoped kinds. See
@@ -263,22 +264,29 @@ or TCP port. It has two subcommands:
 
 ## Run via the Helm chart
 
-Set `mcpServer.enabled=true`. The chart deploys a Deployment (no Service —
-there is no network port to expose) and a dedicated ServiceAccount. It runs
+Install the add-on chart next to Gameplane, at the same version and in the same
+namespace:
+
+```sh
+helm install gameplane-mcp-server \
+  oci://ghcr.io/gameplanepanel/charts/gameplane-mcp-server \
+  --version <Gameplane version> --namespace gameplane-system
+```
+
+It deploys a Deployment (no Service, because there is no network port to
+expose) and a dedicated ServiceAccount. It runs
 break-glass mode: `serve` reads the local cluster with that ServiceAccount.
 The chart does not grant cluster-wide reads of pods, events or pod logs. See
 [RBAC scope](#rbac-scope).
 
-The chart renders nothing for the MCP server when `api.standalone=true`. Use
+The add-on cannot be installed beside a standalone panel (`api.standalone=true`). Use
 [per-user mode](#per-user-mode-recommended) with a standalone panel.
 
 ```yaml
-mcpServer:
-  enabled: true
-  replicas: 1
-  resources:
-    requests: { cpu: 50m, memory: 32Mi }
-    limits:   { cpu: 200m, memory: 128Mi }
+replicas: 1
+resources:
+  requests: { cpu: 50m, memory: 32Mi }
+  limits:   { cpu: 200m, memory: 128Mi }
 ```
 
 ## RBAC scope
