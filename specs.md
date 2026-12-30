@@ -2,7 +2,7 @@
 
 > This repository is checked out as the `mcp-server/` submodule of [GameplanePanel/Gameplane](https://github.com/GameplanePanel/Gameplane). Paths such as `docs/`, `operator/`, `api/`, `charts/` and `web/` below refer to that repository.
 
-**Status:** pre-v1 (v0.6.4)  
+**Status:** pre-v1 (v0.7.0)  
 **Module / package:** `github.com/GameplanePanel/gameplane/mcp-server`
 
 ## Purpose
@@ -228,7 +228,7 @@ The read-only guarantee rests on layered enforcement: the handler boundary (meth
 - The ServiceAccount (`gameplane-mcp-server`) is bound to these grants. Any write is rejected by the API server with 403 Forbidden, whatever code issues it.
 - A standalone run against a kubeconfig has that kubeconfig user's permissions instead.
 
-**Per-user — Gameplane API (authoritative)**: the process holds no Kubernetes permissions. The API applies the token user's roles, namespace grants and per-cluster grants. Its MCP-token guard accepts only `GET` and `HEAD` on a fixed route list. This server itself only sends `GET`. The panel client's own `GET`-only rule is a defence in depth on top of that.
+**Per-user — Gameplane API (authoritative)**: the process holds no Kubernetes permissions. The API applies the token user's roles, namespace grants, per-server access and per-cluster grants. Its MCP-token guard accepts only `GET` and `HEAD` on a fixed route list. This server itself only sends `GET`. The panel client's own `GET`-only rule is a defence in depth on top of that.
 
 ### 3. Break-glass namespace allow-list
 
