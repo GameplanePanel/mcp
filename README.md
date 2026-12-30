@@ -25,7 +25,7 @@ break-glass mode they answer "per-user mode only".
 
 Set `GAMEPLANE_PANEL_URL` and the server reads through the Gameplane API as
 the user who owns the token. Results follow that user's roles, namespace
-grants and per-cluster grants, across every cluster the user may read. The
+grants, per-server access and per-cluster grants, across every cluster the user may read. The
 process needs no Kubernetes credentials.
 
 1. In the Gameplane dashboard, open **Settings → MCP tokens** and create a
@@ -284,7 +284,7 @@ mcpServer:
 ## RBAC scope
 
 - **Per-user mode** needs no Kubernetes permissions. The API applies the
-  token's user, namespace grants and per-cluster grants.
+  token's user, namespace grants, per-server access and per-cluster grants.
 - **Break-glass mode** uses the chart's read-only grants. These are namespaced
   Roles in the release namespace and in each managed game namespace. Those
   Roles cover pods, events and `pods/log`, and in game namespaces also
